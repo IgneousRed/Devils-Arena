@@ -1,5 +1,14 @@
 # Dependency provenance
 
+## nix-project-dev
+
+`scripts/dev` and `scripts/environment-exec.py` are unmodified vendored runtime
+files from `nix-project-dev` 0.1.0, commit
+`2747d6afb55a6350264bb7d8e9a6a740992e03f6`. Their hashes are recorded in
+[`nix-project-dev.lock.json`](../nix-project-dev.lock.json) and checked offline by
+the project tests. The owner is not needed for activation. Its MIT license is
+retained in [`nix-project-dev/LICENSE`](nix-project-dev/LICENSE).
+
 ## Odin UI
 
 The application consumes the unmodified source package declared in

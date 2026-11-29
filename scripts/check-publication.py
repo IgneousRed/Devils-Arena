@@ -10,7 +10,7 @@ import sys
 FILES = {
     'AGENTS.md', 'ARCHITECTURE.md', 'README.md', 'LICENSE', 'VERSION',
     '.gitignore', '.gitattributes', 'flake.nix', 'flake.lock', 'ols.json',
-    'odin-fuzz.json', 'odin-lint.lock.json',
+    'odin-fuzz.json', 'odin-lint.lock.json', 'nix-project-dev.lock.json',
 }
 DIRECTORIES = {'src', 'apps', 'assets', 'web', 'tests', 'scripts', 'tools',
                'nix', 'vendor', 'docs', '.githooks'}
