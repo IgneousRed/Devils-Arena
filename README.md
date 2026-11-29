@@ -52,6 +52,14 @@ stay outside it. Missing Nix produces a prerequisite error, never another instal
 
 Run `./scripts/dev` to enter the locked development shell, or `./scripts/dev COMMAND` to run one command.
 
+The two launcher files are vendored from `nix-project-dev`; their source revision
+and hashes are recorded in `nix-project-dev.lock.json`. Normal offline tests check
+their bytes and executable modes. Activation does not read this maintainer lock
+or require the owner repository. Prepare updates with the owner's
+`scripts/sync update PROJECT --revision FULL_COMMIT --output NEW_REVIEW_WORKTREE`,
+then review and integrate through this project's checks. Common launcher behavior
+is tested by the owner; capture-root and stronger privacy contracts stay here.
+
 The compiler remains Odin `dev-2026-11a` (`9a6991685`/`9a69916`), with matching LLVM
 and Raylib 6.2. Apple Silicon macOS uses the verified LLVM 23.1.6 bundle in
 the locked `toolchainSource` input and Python 3.15.2 rebuilt with that compiler. Linux retains the

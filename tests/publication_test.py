@@ -15,7 +15,8 @@ spec.loader.exec_module(publication)
 class PublicationTests(unittest.TestCase):
     def test_public_sources_and_notices(self):
         for path in ['src/main.odin', 'assets/licenses/Game-icons.txt', 'nix/toolchain.nix',
-                     'README.md', 'docs/gameplay.md', '.githooks/pre-push']:
+                     'README.md', 'docs/gameplay.md', '.githooks/pre-push',
+                     'nix-project-dev.lock.json']:
             with self.subTest(path=path):
                 self.assertTrue(publication.allowed(path))
 
