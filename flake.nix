@@ -1,8 +1,12 @@
 {
   description = "Locked development tools for Devil's Arena";
+  inputs.toolchainSource = {
+    url = "github:IgneousRed/odin-lint/6cca8868fa34b8ddd291e358ae640571a60c80e4";
+    flake = false;
+  };
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/619c39f6eac5d1ed6b8f073a9414baf7034b2356";
 
-  outputs = { nixpkgs, ... }:
+  outputs = { nixpkgs, toolchainSource, ... }:
     let
       systems = [ "aarch64-darwin" "x86_64-linux" ];
       projects = nixpkgs.lib.genAttrs systems (system:
@@ -11,7 +15,7 @@
           inherit (pkgs) lib;
           legacyToolchain = import ./nix/toolchain.nix { inherit pkgs; };
           toolchain = if system == "aarch64-darwin"
-            then import ./nix/llvm23/llvm23-toolchain.nix { inherit pkgs; }
+            then import (toolchainSource + "/nix/llvm23/llvm23-toolchain.nix") { inherit pkgs; }
             else legacyToolchain;
           python = toolchain.python or pkgs.python3;
           git = if system == "aarch64-darwin"

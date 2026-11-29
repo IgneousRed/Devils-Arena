@@ -50,13 +50,16 @@ The public scripts enter the exact environment from `flake.nix`/`flake.lock` and
 listed source/metadata inputs enter Nix evaluation; generated results and caches
 stay outside it. Missing Nix produces a prerequisite error, never another installer.
 
+Run `./scripts/dev` to enter the locked development shell, or `./scripts/dev COMMAND` to run one command.
+
 The compiler remains Odin `dev-2026-11a` (`9a6991685`/`9a69916`), with matching LLVM
 and Raylib 6.2. Apple Silicon macOS uses the verified LLVM 23.1.6 bundle in
-`nix/llvm23/` and Python 3.15.2 rebuilt with that compiler. Linux retains the
+the locked `toolchainSource` input and Python 3.15.2 rebuilt with that compiler. Linux retains the
 existing catalog toolchain. Emscripten keeps its coupled LLVM 24 bundle.
 The SDK, Node, Python, first-party tools and browser dependencies
 are immutable Nix outputs; installed Homebrew versions do not select dependencies.
-Web/native build tooling supports Apple Silicon macOS 26 and x86-64 Linux. The pinned
+Use Apple Silicon macOS 26 for web and native builds. The x86-64 Linux recipe
+has not been tested on Linux. The pinned
 native browser bundle and fuzz tool require Apple Silicon macOS; this browser
 bundle requires macOS 26. macOS SDK/Xcode Command Line Tools remain system prerequisites.
 
