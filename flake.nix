@@ -1,27 +1,19 @@
 {
   description = "Locked development tools for Devil's Arena";
-  inputs.toolchainSource = {
-    url = "github:IgneousRed/odin-lint/6cca8868fa34b8ddd291e358ae640571a60c80e4";
-    flake = false;
-  };
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/619c39f6eac5d1ed6b8f073a9414baf7034b2356";
+  inputs.nix-deps.url = "github:IgneousRed/nix-deps/9c5fa45ce0e713b14e0b8bcde6bec9c666f67478";
+  inputs.nixpkgs.follows = "nix-deps/nixpkgs";
 
-  outputs = { nixpkgs, toolchainSource, ... }:
+  outputs = { nixpkgs, nix-deps, ... }:
     let
       systems = [ "aarch64-darwin" "x86_64-linux" ];
       projects = nixpkgs.lib.genAttrs systems (system:
         let
-          pkgs = import nixpkgs { inherit system; };
+          pkgs = nix-deps.lib.pkgs.${system};
           inherit (pkgs) lib;
-          legacyToolchain = import ./nix/toolchain.nix { inherit pkgs; };
-          toolchain = if system == "aarch64-darwin"
-            then import (toolchainSource + "/nix/llvm23/llvm23-toolchain.nix") { inherit pkgs; }
-            else legacyToolchain;
-          python = toolchain.python or pkgs.python3;
-          git = if system == "aarch64-darwin"
-            then toolchain.git
-            else pkgs.git;
-          nixpkgsLock = (builtins.fromJSON (builtins.readFile ./flake.lock)).nodes.nixpkgs.locked;
+          toolchain = nix-deps.lib.toolchain.${system};
+          python = toolchain.python;
+          git = toolchain.git;
+          nixpkgsRevision = nix-deps.lib.nixpkgs.rev;
           odinLintSource = pkgs.callPackage ./nix/odin-lint-source.nix { };
           odinLint = pkgs.callPackage ./nix/odin-lint.nix {
             odin = toolchain.odin;
@@ -79,8 +71,10 @@
           updateMetadata = {
             schema = 1;
             dependencies = [
+              { name = "nix-deps"; kind = "github-release"; repository = "IgneousRed/nix-deps";
+                current = nix-deps.rev; }
               { name = "nixpkgs"; kind = "github-revision"; repository = "NixOS/nixpkgs";
-                ref = "nixpkgs-unstable"; current = nixpkgsLock.rev; }
+                ref = "nixpkgs-unstable"; current = nixpkgsRevision; }
               { name = "Odin"; kind = "github-release"; repository = "odin-lang/Odin";
                 current = toolchain.odin.version; }
               { name = "odin-lint"; kind = "github-revision"; repository = "IgneousRed/odin-lint";
