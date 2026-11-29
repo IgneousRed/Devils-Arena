@@ -14,7 +14,7 @@ spec.loader.exec_module(publication)
 
 class PublicationTests(unittest.TestCase):
     def test_public_sources_and_notices(self):
-        for path in ['src/main.odin', 'assets/licenses/Game-icons.txt', 'nix/toolchain.nix',
+        for path in ['src/main.odin', 'assets/licenses/Game-icons.txt', 'nix/odin-ui.nix',
                      'README.md', 'docs/gameplay.md', '.githooks/pre-push',
                      'nix-project-dev.lock.json']:
             with self.subTest(path=path):
@@ -107,3 +107,22 @@ class PublicationGitTests(unittest.TestCase):
             result = self.check('--push', input=f'{name} {oid} {name} {"0" * 40}\n')
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('approved outgoing', result.stderr)
+
+    def test_release_tag_must_be_new_and_match_current_version_at_main(self):
+        old = self.git('rev-parse', 'HEAD')
+        self.write('VERSION', '0.1.0\n')
+        main = self.commit()
+        self.git('tag', '-a', 'v0.1.0', '-m', 'Synthetic release')
+        tag = self.git('rev-parse', 'refs/tags/v0.1.0')
+        ref = 'refs/tags/v0.1.0'
+        accepted = self.check('--push', input=f'{ref} {tag} {ref} {"0" * 40}\n')
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        for local, oid, remote, previous in [
+            (ref, old, ref, '0' * 40),
+            ('refs/tags/v9.9.9', main, 'refs/tags/v9.9.9', '0' * 40),
+            (ref, tag, ref, tag),
+        ]:
+            with self.subTest(local=local, oid=oid, previous=previous):
+                refused = self.check('--push', input=f'{local} {oid} {remote} {previous}\n')
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn('approved outgoing', refused.stderr)

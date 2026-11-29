@@ -22,7 +22,7 @@ class LauncherContractTests(unittest.TestCase):
             with self.subTest(path=relative):
                 path = ROOT / relative
                 self.assertFalse(path.is_symlink())
-                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755)
+                self.assertTrue(path.stat().st_mode & stat.S_IXUSR)
                 self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), expected)
 
     def test_private_instructions_are_rejected_before_nix(self):

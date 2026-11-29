@@ -2,6 +2,7 @@
 """Reject unknown or reserved paths in this game's public source tree."""
 import json
 from pathlib import Path, PurePosixPath
+import re
 import subprocess
 import sys
 
@@ -34,9 +35,24 @@ def main():
     outgoing = []
     if sys.argv[1:] == ['--push']:
         for line in sys.stdin:
-            local_ref, local_oid, remote_ref, _ = line.split()
-            if local_ref != 'refs/heads/main' or remote_ref != 'refs/heads/main' or set(local_oid) == {'0'}:
-                raise SystemExit('Only the approved outgoing refs/heads/main update is permitted; never push recovery/backup refs.')
+            local_ref, local_oid, remote_ref, remote_oid = line.split()
+            approved = (local_ref == remote_ref == 'refs/heads/main' and
+                        set(local_oid) != {'0'})
+            if (local_ref == remote_ref and local_ref.startswith('refs/tags/v') and
+                    set(remote_oid) == {'0'}):
+                try:
+                    main = subprocess.check_output(['git', 'rev-parse', 'refs/heads/main'],
+                                                   stderr=subprocess.DEVNULL).decode().strip()
+                    version = subprocess.check_output(['git', 'show', main + ':VERSION'],
+                                                      stderr=subprocess.DEVNULL).decode().strip()
+                    target = subprocess.check_output(['git', 'rev-parse', local_oid + '^{commit}'],
+                                                     stderr=subprocess.DEVNULL).decode().strip()
+                    approved = (bool(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version)) and
+                                local_ref == 'refs/tags/v' + version and target == main)
+                except subprocess.CalledProcessError:
+                    approved = False
+            if not approved:
+                raise SystemExit('Only the approved outgoing main or new current-version tag at main is permitted; never push recovery/backup refs.')
             outgoing.append(local_oid)
         commands = [['git', 'ls-tree', '-rz', oid] for oid in outgoing]
     elif sys.argv[1:] == ['--committed']:

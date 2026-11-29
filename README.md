@@ -52,7 +52,7 @@ stay outside it. Missing Nix produces a prerequisite error, never another instal
 
 Run `./scripts/dev` to enter the locked development shell, or `./scripts/dev COMMAND` to run one command.
 
-The two launcher files are vendored from `nix-project-dev`; their source revision
+The two launcher files are vendored from `nix-deps` (logical source name `nix-project-dev`); their source revision
 and hashes are recorded in `nix-project-dev.lock.json`. Normal offline tests check
 their bytes and executable modes. Activation does not read this maintainer lock
 or require the owner repository. Prepare updates with the owner's
@@ -60,9 +60,11 @@ or require the owner repository. Prepare updates with the owner's
 then review and integrate through this project's checks. Common launcher behavior
 is tested by the owner; capture-root and stronger privacy contracts stay here.
 
+The shared package catalog and native toolchain come from `nix-deps` 0.1.1
+(`9c5fa45ce0e713b14e0b8bcde6bec9c666f67478`); `nixpkgs` follows its exact pin.
 The compiler remains Odin `dev-2026-11a` (`9a6991685`/`9a69916`), with matching LLVM
 and Raylib 6.2. Apple Silicon macOS uses the verified LLVM 23.1.6 bundle in
-the locked `toolchainSource` input and Python 3.15.2 rebuilt with that compiler. Linux retains the
+the locked `nix-deps` input and Python 3.15.2 rebuilt with that compiler. Linux retains the
 existing catalog toolchain. Emscripten keeps its coupled LLVM 24 bundle.
 The SDK, Node, Python, first-party tools and browser dependencies
 are immutable Nix outputs; installed Homebrew versions do not select dependencies.
@@ -138,8 +140,8 @@ local checks, then fuzzes; append `browser` for both headless browser engines.
 `./scripts/check-deps` reports updates without changing locks; failed network or
 unsupported checks fail rather than report that dependencies are current.
 
-Fuzzing uses the Nix-owned `odin-fuzz` 0.5.0 package at published commit
-`ed06f23bea76601e44efc9c5c13e42e54b1b9f14` with the canonical patch-free Nix
+Fuzzing uses the Nix-owned `odin-fuzz` 0.6.0 package at published commit
+`33fa44ac484609ca5ae831fbc05a74c5e99ead35` with the canonical patch-free Nix
 package recipe. Source identity is in `nix/odin-fuzz-source.nix`; the package
 owns the immutable scanner and matching LLVM/ASan tools. The consumer does not
 fetch or build another tool copy. Apple Silicon macOS, `/usr/bin/sandbox-exec`,
@@ -155,7 +157,7 @@ selecting its tool, scanner and compiler. Ambient `PATH`, `ODIN_FUZZ*` overrides
 and inherited environment markers cannot select substitutes; unavailable locked
 dependencies stop the check before any fuzz command runs.
 When consulting upstream, read only its
-[GUIDE.md](https://github.com/IgneousRed/odin-fuzz/blob/ed06f23bea76601e44efc9c5c13e42e54b1b9f14/GUIDE.md),
+[GUIDE.md](https://github.com/IgneousRed/odin-fuzz/blob/33fa44ac484609ca5ae831fbc05a74c5e99ead35/GUIDE.md),
 never implementation source.
 
 `odin-fuzz.json` selects the windowless combat application in `apps/headless/`.
@@ -326,7 +328,7 @@ license notices are recorded in [assets/README.md](assets/README.md).
 The generated `.vendor/odin_ui/` view contains the unmodified locked Odin UI source
 package. Its release ZIP and checksum are defined in `nix/odin-ui.nix`; the
 [vendor manifest](vendor/MANIFEST.md) records provenance and licenses. The selected
-release is 0.2.12 at commit `f6da54bc8c8e0ba2d8f25fb67532002a5475b6b0`.
+release is 0.2.13 at commit `dedc26bb6653048bdb49877c846bcd782b384a3c`.
 `scripts/odin-ui.sh` registers this ordinary-file view as collection `odin_ui`;
 application imports remain `odin_ui:raylib`. Web output retains `ODIN-UI-LICENSE.txt`.
 
@@ -367,11 +369,11 @@ does not check or compile the application. All shared rules always run on
 project-owned Odin, with the complete repository as consumer scope. Vendored
 Odin UI is mapped for imports and excluded from lint selection. The project's
 explicit dependency exceptions in [ARCHITECTURE.md](ARCHITECTURE.md#package-boundaries)
-remain authoritative. Shared linter v0.7.7 supports the project's direct data,
+remain authoritative. Shared linter v0.7.8 supports the project's direct data,
 pure validation and migration dependencies. Report any policy conflicts without
 filtering diagnostics or refactoring the approved architecture.
 
-Version 0.7.7 runs all 27 active rules. The linter checks source policy and
+Version 0.7.8 runs all 27 active rules. The linter checks source policy and
 FRP state boundaries, including known effects, protected-state writes,
 transactions and source-established publication preconditions. It does not check
 general memory/allocator lifetimes or require every copy to be a destructive
@@ -390,7 +392,7 @@ review its eligibility and semantic safety before inlining. A retained finding
 continues to fail verification.
 
 The Nix package uses exact published source
-`6cca8868fa34b8ddd291e358ae640571a60c80e4` from `IgneousRed/odin-lint`, declared in
+`5dfd2b313672ba7d6ad101e0151ae8826781dfd2` from `IgneousRed/odin-lint`, declared in
 `nix/odin-lint-source.nix`. Its canonical package recipe retains the compiler
 identity guard. The retained standalone runner supports `ODIN_LINT_THREAD_COUNT=1`
 per invocation; its effective thread setting participates in cache identity.
@@ -425,3 +427,10 @@ The dependency checker uses the rebuilt Python when it is already realized and
 registered in Nix; otherwise it downloads only its declared public Python
 bootstrap, with source builds disabled. Successful reports retarget the checker
 cache root, while failures preserve the previous root.
+
+## Releases
+
+Public releases use `v<VERSION>` at the reviewed public `main` commit. Local
+publication guards allow only `main` and a new tag matching that commit and
+version; private records publish separately on their private `main`. Release
+publication does not deploy the web application.
