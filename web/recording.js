@@ -12,6 +12,7 @@
   const tools = document.createElement('details');
   tools.style.cssText = 'position:fixed;bottom:8px;right:8px;z-index:20;max-width:320px;padding:8px;background:#201a24;color:#efe4d6;font:14px sans-serif;border:1px solid #6b586f;border-radius:6px';
   tools.innerHTML = '<summary>Replay tools</summary><p>Recordings stay in this tab. Download before closing or updating.</p><button type="button">Download recording</button> <label>Replay recording <input type="file" accept=".jsonl"></label><p role="status"></p>';
+  tools.hidden = true;
   const message = tools.querySelector('[role=status]');
   if (!replayMode) document.body.append(tools);
   function checkpoint() {
@@ -114,12 +115,17 @@
       if (!cancelled) message.textContent = String(failure.message);
       throw failure;
     } finally {
-      player.contentWindow?.devilRecording?.dispose();
-      overlay.remove(); playing = false; document.getElementById('canvas').focus();
+      try {player.contentWindow?.devilRecording?.dispose();}
+      finally {
+        // Wasm teardown can fail; it must never leave the live game paused.
+        playing = false;
+        overlay.remove(); document.getElementById('canvas').focus();
+      }
     }
   }
   window.devilRecording = {
     replayMode, ready,
+    showTools(menuOpen) {tools.hidden = !menuOpen && !error;},
     get playing() {return playing;},
     get count() {return lines.length - 1;},
     get presses() {return presses;},

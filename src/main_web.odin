@@ -82,6 +82,8 @@ when ODIN_OS == .JS {
 
 when ODIN_OS == .JS {
 	@(export)
+	web_recording_menu_open :: proc "c" () -> bool {return open_panel == .Menu}
+	@(export)
 	web_recording_close :: proc "c" () {
 		context = web_context
 		rl.UnloadFont(app_font)
@@ -112,7 +114,7 @@ when ODIN_OS == .JS {
 			if !functions.valid_frame_input(event.frame) {return false}
 			if draw && (event.frame.width != rl.GetScreenWidth() || event.frame.height != rl.GetScreenHeight()) {rl.SetWindowSize(event.frame.width, event.frame.height)}
 			update_game(event.frame, event.storage, true, draw)
-		case .Restore: effects.restore(event.data, true)
+		case .Restore: if effects.restore(event.data, true) {damage_feedback = {}}
 		case .Storage: return false
 		}
 		return true
@@ -138,20 +140,22 @@ when ODIN_OS == .JS && #config(WEB_DEVELOPMENT, false) {
 		context = web_context
 		defer free_all(context.temp_allocator)
 		if size <= 0 || size > len(reload_buffer) {return false}
-		return effects.restore(reload_buffer[:size])
+		if !effects.restore(reload_buffer[:size]) {return false}
+		damage_feedback = {}
+		return true
 	}
 	// Development-only inspection uses the same layout and hit bounds as the renderer.
 	@(export = #config(WEB_DEVELOPMENT, false))
 	web_controls :: proc "c" (width, height: f32) -> i32 {
 		context = web_context
 		defer free_all(context.temp_allocator)
-		Control_Bounds :: struct {kind: string, combatant: i32, spell: u8, rect, clip: imui.Layout_Rect}
+		Control_Bounds :: struct {kind: string, combatant: i32, spell: u8, active: bool, rect, clip: imui.Layout_Rect}
 		frame: Frame
 		compose(&frame, engine.begin().data, width, height)
 		controls := make([dynamic]Control_Bounds, context.temp_allocator)
 		for button in frame.buttons {
 			node := frame.layout.nodes[button.node]
-			append(&controls, Control_Bounds{fmt.tprintf("%v", button.command.kind), button.command.combatant, u8(button.command.spell), node.rect, node.clip})
+			append(&controls, Control_Bounds{fmt.tprintf("Panel_%v", button.panel) if button.toggle else fmt.tprintf("%v", button.command.kind), button.command.combatant, u8(button.command.spell), button.active, node.rect, node.clip})
 		}
 		if frame.arena >= 0 {
 			node := frame.layout.nodes[frame.arena]

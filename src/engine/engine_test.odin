@@ -72,7 +72,7 @@ atomic_transactions_and_automatic_subscriptions :: proc(t: ^testing.T) {
 	tx.data.facts.spells[0] = {spell = .Fireball, x = 140, vx = 560}
 	testing.expect(t, !commit(&tx) && tx.constraint == SPELLS, "Reject an active effect without lifetime")
 	tx = begin()
-	tx.data.facts.spells[0].owner = 1
+	tx.data.facts.spells[0].caster = 1
 	testing.expect(t, !commit(&tx) && tx.constraint == SPELLS, "Unused effects have one canonical zero representation")
 	tx = begin()
 	tx.data.facts.battle.phase = .Active

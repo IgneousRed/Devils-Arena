@@ -132,10 +132,11 @@ class FuzzStorageTest(unittest.TestCase):
                 patch.object(runner.sys, 'platform', 'darwin'), \
                 patch.object(runner.sys, 'argv', ['fuzz-check', '--thread-count', '1']), \
                 patch.object(runner.subprocess, 'run') as run, \
-                patch.object(runner.subprocess, 'check_output', side_effect=['synthetic-build', b'{}']), \
+                patch.object(runner.subprocess, 'check_output', side_effect=['synthetic-build', b'{}']) as output, \
                 patch.object(runner.subprocess, 'call', side_effect=explore):
             self.assertEqual(runner.main(), status)
         generator_calls = [c.args[0] for c in run.call_args_list if len(c.args[0]) > 1 and c.args[0][1] == 'build']
+        self.assertEqual(output.call_args.args[0][-1], '--example-inputs')
         self.assertEqual(len(generator_calls), 1)
         self.assertIn('-thread-count:1', generator_calls[0])
         self.assertEqual(list(work.iterdir()), [])

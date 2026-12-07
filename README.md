@@ -13,17 +13,44 @@ Controls: **WASD** move, **mouse** aims, **Q** Fireball, **E** Lightning,
 **R** Meteor, **F** Teleport, **Space** Swap. Hold several spell keys to cast
 each independently whenever ready. Only picked items enable their spells. The
 camera follows the player. Aiming exactly at the character targets the opponent.
+Dodged Fireball and Swap projectiles keep flying. They attempt a hit only on entering
+each character's collision volume; continuous overlap cannot reroll the dodge.
+After separation, a later re-entry (including after a teleport) attempts another
+hit. Successful hits consume the projectile; its original lifetime still applies.
+There is no outer movement boundary: the shrinking safe circle determines lava,
+not a wall. Teleport retains its 240-unit range and Lightning its existing beam
+length; ground targets follow the cursor without square-world clamping.
+Fireball, Lightning and Meteor knockback distances are 52, 68 and 84 units.
+Knockback amounts are total displacement distances delivered over 0.5 simulated
+seconds using normalized quarter-circle area increments. Different-age hits add
+independently, and normal WASD movement remains additive. Criticals double distance,
+not duration. Saves/recovery preserve the remaining portions of every knockback;
+older residual velocities migrate to their equivalent remaining travel (`v * 0.2`)
+over the new 0.5-second curve, retaining positions and other facts.
 Every Battle starts all six stats at 100 and spells
 on full cooldown; Speed changes cooldown progression, and Armor, critical, and
-dodge affect incoming spells. Restart restores stats, positions, cooldowns, and
-lava exposure while keeping items; Pick items returns to the picker. Items are
+dodge affect incoming spells. Critical hits double damage and knockback; they do
+not increase Teleport distance or Swap displacement.
+Projectiles start at the caster center and ignore only that initial caster overlap.
+The opponent can be hit immediately; after separation, either character can be hit,
+including the caster. Meteor also damages anyone in its blast. A self-hitting Swap
+always returns its caster to the cast point, without a dodge roll. Restart restores stats, positions, cooldowns, and
+lava exposure while keeping items; Pick spells returns to the picker. Items are
 free in this practice version; the Token economy and full match progression remain future work.
 
-Save/load buttons and **F5/F9** preserve the complete battle. The state inspector
-and simulation-speed control remain below the arena. Battle readouts show both
-players' HP, Armor, and cumulative lava exposure; the inspector shows the selected
-combatant's critical/dodge chances and cooldown progression rate. Version-one and version-two
-saves and development snapshots migrate automatically to version three. Development
+The **Menu** contains Save, Load and **Clear progress**; **F5/F9** also save/load
+the complete battle. Clearing progress asks for confirmation and does not delete
+the saved game. **Controls** keeps spell descriptions and key bindings available.
+During battle the arena fills the available window, with health, remaining time
+and a wrapping spell/cooldown bar. Spell hits show floating post-Armor HP damage
+numbers; effective criticals end in `!`. Lava uses one updating total per
+uninterrupted exposure rather than a stream of numbers. **Battle details** in the Menu reveals exact HP,
+Armor, critical/dodge chances, cooldown rate and lava exposure. The development-only
+**Inspect** panel contains the complete state inspector and simulation-speed
+control. Utility panels close on reload; saved facts and existing recovery UI
+fields are unchanged. Battle readouts show both players' HP and warn when the
+player enters lava. Version-one through version-five
+saves and development snapshots migrate automatically to version six. Development
 recovery also retains the original snapshot under its source version. Battle state uses 100 Hz ticks.
 Unfocused windows pause combat; long frame stalls cap catch-up to 0.1 seconds.
 Legacy compatible stats, active spells, cooldowns, positions, and UI survive migration.
@@ -216,7 +243,7 @@ New or unknown paths require review before publication.
 
 Record and replay an application session:
 
-Open **Replay tools** at the lower right of the browser and choose **Download recording**.
+Open **Menu**, then **Replay tools** at the lower right of the browser and choose **Download recording**.
 Recording starts automatically when the application starts, including during item
 picking. A `.jsonl` recording includes the initial state, every sampled frame input
 (keys, pointer, viewport, pixel ratio, scroll, focus and elapsed time), Save/Load
@@ -263,7 +290,7 @@ The script builds `.work/build/headless`. Reuse that executable directly when ru
 many cases. It uses the same combat procedure and transaction constraints as the
 application, with explicit inputs for both players. It does not train an NN.
 
-The example emits replay `version` 3, a `build` identity, `initial` (a complete version-three player
+The example emits replay `version` 3, a `build` identity, `initial` (a complete version-six player
 save with an active Battle), and `steps`. The seed is stored once in
 `initial.facts.battle.seed` as an unsigned 32-bit integer. Each step has a positive
 `ticks` count and an `inputs` array ordered by player. Each input contains
@@ -275,6 +302,12 @@ Total requested Ticks cannot exceed 6000; simulation stops early when the Battle
 ends. Replay JSON is limited to 4 MiB and rejects missing/unknown fields, partial
 arrays, invalid cast bits, invalid initial state, and a different application build.
 Older replay formats are rejected; replay conversion is intentionally unsupported.
+
+For compact control-sequence tests, `--example-inputs` emits only `version`,
+`build` and `steps`. Run it with `--inputs inputs.json`; the application supplies
+exactly the existing example battle's initial state. This mode keeps fuzz seeds
+under 4 KiB as saved-state arrays grow. Normal full-state replay and player
+save/recovery formats are unchanged; both modes require the matching build.
 
 `--scale` multiplies all six initial combat stats and starting HP by one positive
 factor, leaving geometry, cooldown durations, time, and seed unchanged. `--repeat`

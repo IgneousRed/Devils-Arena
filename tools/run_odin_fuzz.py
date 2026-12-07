@@ -89,7 +89,7 @@ def main():
         subprocess.run([odin, 'build', str(project / 'apps/headless'), '-debug',
                         f'-thread-count:{args.thread_count}',
                         *config['odin_flags'], f'-collection:odin_ui={ui}', f'-out:{generator}'], check=True, env=environment)
-        seed = subprocess.check_output([str(generator), '--example'], env=environment)
+        seed = subprocess.check_output([str(generator), '--example-inputs'], env=environment)
         if len(seed) > 4096:
             raise RuntimeError('Valid replay seed exceeds the documented odin-fuzz input limit')
         seeds = project / 'fuzz'

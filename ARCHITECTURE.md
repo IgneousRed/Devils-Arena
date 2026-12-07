@@ -13,12 +13,12 @@ unimplemented. Application-boundary recording captures frame samples and externa
 | --- | --- | --- |
 | `src/catalog/` | Immutable gameplay definitions and tuning | None |
 | `src/state/` | Authoritative relation rows, commands, save and reload schemas | catalog |
-| `src/views/` | Reconstructible calculation result types | state |
+| `src/views/` | Reconstructible calculation and feedback types | state, catalog |
 | `src/functions/` | Pure queries, geometry and strict codecs | views, state, catalog, migrations |
 | `src/migrations/` | Retained versioned persistence shapes and pure transformations | state, catalog |
 | `src/engine/` | Private live store, transaction snapshots, validation, atomic commits | state, catalog |
 | `src/procedures/` | Gameplay transactions and private load staging | engine, functions, views, state, catalog |
-| `src/effects/` | Command/commit orchestration, platform storage and recording output | engine, functions, procedures, state |
+| `src/effects/` | Command/commit orchestration, platform storage and recording output | engine, functions, procedures, state, views |
 | `odin_ui:raylib` | Copied layout, text, clipping, scrolling, drawing, and hit testing | Odin core, raylib |
 | `src/main.odin`, `src/main_web.odin`, `src/application.odin` | Native interface; browser exports/scratch context; sampled-input processing, UI composition, runtime resources and rendering | Role packages above, raylib |
 
@@ -108,6 +108,16 @@ use raylib's edge detection instead of retaining a second set of mouse facts.
 After input is consumed, a second composition reuses the frame's caller-owned
 UI node storage, reclaimed with the rest of the frame.
 
+Damage numbers use optional per-Tick derived output, separate from authoritative
+facts. Procedures report each spell's post-Armor HP damage, impact position and
+effective critical flag, plus per-player lava damage/active state. Effects expose
+this output only after the corresponding transaction commits. Requesting feedback
+cannot change combat or RNG. The application owns short-lived floating labels;
+critical values end in `!`. Each uninterrupted lava exposure updates one total,
+then fades on exit and starts a new total on re-entry. This presentation counter
+is separate from authoritative cumulative lava exposure. Labels clear on load,
+reset, battle transitions and restore; saves/recovery use schema six.
+
 The application schedules 100 Hz combat ticks through `effects.tick`, which runs
 `procedures.battle_tick` on private facts and commits once per tick. Geometry
 queries live in `functions`; spell definitions and tuning live in `catalog`.
@@ -115,20 +125,42 @@ Held-key input and the frame accumulator are transient boundary resources;
 whole ticks, bodies, inventories, cooldowns and spells are authoritative facts.
 The shared procedure accepts inputs for both players. The graphical practice
 application supplies an empty input for the dummy. Terminal Battles and pick phases do not tick.
-Each Tick samples the starting facts and sums combat-stat, position, and velocity
+Knockback amounts are total displacement, not velocity. Each contribution lasts
+50 Ticks (0.5 seconds), applying the change in normalized quarter-circle area
+F(u)=(2/pi)*(asin(u)+u*sqrt(1-u*u)) at each step. Same-age vectors sum exactly;
+per-player age-indexed arrays preserve independent progress of later hits without
+an arbitrary hit pool. New contributions start advancing on the following Tick.
+These arrays persist in saves/recovery. Movement and ground targets have no square
+boundary; the shrinking safe circle determines only lava exposure. Rendering
+subtracts the camera in f64 before conversion and bounds only off-screen drawing
+coordinates, not positions. Spell speed/beam vector validation remains separate.
+
+Each Tick samples the starting facts and sums combat-stat, position, and new knockback
 increments before applying them together. HP and Armor clamp to zero once afterward;
 Power, Speed, Reflex, and Mastery remain unchanged by the current spells. Movement, hits, Teleport, Swap, and lava
 all read that snapshot. New persistent spells begin advancing on the next Tick.
 Procedures reconstruct a private RNG from the saved seed and Tick; the functions
 package neither advances generators nor retains random state. Each player receives
 independent critical and dodge rolls shared across the Tick's
-incoming/outgoing effects. Armor reduces damage and absorbs part of it, including
+incoming/outgoing effects. Self-hits reuse those rolls with the original caster's Mastery and its own Reflex; undefined self ratios reject only Ticks that need them. An effective critical doubles both damage and knockback
+for Fireball, Lightning and Meteor. It does not amplify Teleport or Swap;
+critical/dodge cancellation is unchanged. Dodged Fireball/Swap projectiles advance normally and
+retain independent per-character contact latches. A collision sweep attempts a hit only on entry; the
+latch suppresses rerolls while overlap continues and clears after separation.
+A changed target position (movement or teleport) can establish a new swept entry.
+Projectiles start at the caster center with only its initial contact suppressed;
+the opponent remains eligible immediately. After separation they can hit the
+caster too. Meteor blasts are neutral as well. A self-hitting Swap always returns
+the caster to its saved cast position, bypassing crit/dodge; opponent Swap still
+exchanges positions. Instant Lightning omits the initial caster contact.
+The latches and cast point survive player saves, recovery and replay; it is not a timer or a
+permanent target immunity. Successful hits still consume the projectile, and
+lifetime expiry is unchanged. Armor reduces damage and absorbs part of it, including
 lava. Weighted stat shares combine binary exponents when an intermediate share
 would be subnormal, preserving representable losses across extreme finite ratios.
 Held casts preserve cooldown overshoot and use relative-Speed progression;
 released ready spells do not activate. Saturated pools resolve persistent activations
-in player/spell order, independently of inventory display order. Lightning spans
-the square world's diagonal. Instant Lightning
+in player/spell order, independently of inventory display order. Lightning retains its finite 1583.9-unit beam range, independently of camera framing. Instant Lightning
 and Teleport gameplay still activates when their cosmetic flash cannot be stored;
 persistent projectiles and delayed Meteors reclaim the soonest-expiring cosmetic
 slot when necessary, and wait only when gameplay effects occupy every slot.
@@ -143,6 +175,14 @@ camera follows the player; screen-relative mouse coordinates convert to arena
 coordinates before entering the simulation.
 Browser frames are scheduled by `requestAnimationFrame`, so the Wasm callback
 returns control to the browser each frame. Native builds use raylib's frame loop.
+
+Utility panels (Menu, Controls, Battle details and development-only Inspect) are
+transient application-boundary resources. Their open/closed state is reconstructed
+from recorded pointer input during replay and resets on application startup/reload;
+it does not alter player-save or development-snapshot schemas. Existing selected
+combatant and scroll fields remain validated store data. Normal combat fills the
+remaining viewport without scrolling; spell selection and open utility panels have
+bounded scrolling. Closing a panel does not reset progress or overwrite storage.
 
 ## Application recordings
 
@@ -177,7 +217,7 @@ identity and rejects previous formats. Save/recovery migrations are independent.
 
 ## Saves and development recovery
 
-Version-three player saves contain only a schema version and `state.Facts`. Loading
+Version-six player saves contain only a schema version and `state.Facts`. Loading
 resets UI and notices through an explicit transaction. Browser effects store JSON
 under `devils-due.save`; desktop effects atomically rename a temporary file to
 `.local/data/save.json`. The pure codec rejects omitted or extra fields, incomplete
@@ -190,7 +230,7 @@ state: restored facts must also pass the engine's constraints. Integer destinati
 checks reuse the parser range for equally wide or wider types, checking signedness
 without an overflowing shift; narrower types retain explicit bounds.
 
-Version-three development snapshots contain the whole authoritative store,
+Version-six development snapshots contain the whole authoritative store,
 including UI and presentation. They exclude revisions, subscriptions, derived
 values, transient input and runtime handles. The browser restores through the
 same transactional validation boundary before drawing. Retained pure migrations
@@ -205,7 +245,20 @@ transaction constraints. Zero-Speed legacy Battles restore intact and pause if
 their next Tick needs an undefined 0/0 rule. Restart uses the agreed reset rules.
 Historical spell identifiers and new-stat migration defaults are frozen in the
 migration source; current catalog tuning cannot change the interpretation of v2.
-Literal v1/v2 JSON fixtures verify these contracts independently of current types.
+The third migration adds the projectile contact latch to version-three spells,
+initially false: the old simulation consumed every colliding projectile, so no
+surviving old projectile has already suppressed a contact. Seed, Tick, every
+other fact, UI and notices are preserved. Frozen v3 shapes do not depend on the
+current state types. The fourth preserves frozen v4 shapes and converts each
+remaining old drag velocity to its equivalent remaining distance (v * 0.2), now
+spread over a fresh 0.5-second curve. Positions, contact latches, clocks, seed,
+stats, inventory and UI remain intact. Old velocity fields are not retained as
+duplicate current facts. Literal v1/v2/v3 JSON fixtures verify these contracts
+independently of current types. The fifth freezes v5 shapes and adds per-character
+contacts and cast points. It maps the old opponent latch and reconstructs historical
+straight-flight projectile origins from saved velocity/lifetime and the frozen
+v5 launch offset. Existing knockback cohorts are preserved, not rescaled by new
+hit tuning. New hit distances are Fireball 52, Lightning 68 and Meteor 84 units.
 The development client retains originals under `devils-due.dev.snapshot.v1` or
 `.v2`, adding numeric suffixes for distinct originals from the same source schema.
 Repeated restoration of the same original reuses its archive. Archive failure rejects
@@ -303,8 +356,13 @@ build/check targets remain separate from this runtime coverage.
 
 `scripts/headless.sh` builds the `apps/headless/` windowless replay application
 in `.work/build/headless`. `scripts/fuzz.sh` uses the same application with ASan and
-LLVM coverage, an exact build-matched replay seed, and a recorded `--seed`
-override. Private source copies and build-specific corpora keep fuzzing separate
+LLVM coverage, a compact build-matched control seed, and a recorded `--seed`
+override. The explicit `--inputs` mode decodes `version`, `build` and `steps`,
+then supplies the existing example battle's initial facts before using the same
+simulation/commit path. This avoids serializing growing persistence arrays into
+4 KiB fuzz inputs; ordinary full-state replay and persistence decoding remain
+unchanged. Initial saved-state mutation is not covered by this compact campaign.
+Private source copies and build-specific corpora keep fuzzing separate
 from active development sessions. `scripts/commit-check.sh` adds this fuzz gate
 after dependency-update checks and the existing local gates. Its stage-one adapter
 reads only `summary.json`; actual finding triage belongs to Gemini 4 Neon. New retained
@@ -315,7 +373,7 @@ then are removed. Persistent corpus lives in `.local/fuzz/corpus/`. GUI, browser
 and storage/recovery I/O are outside
 the headless fuzz boundary and retain their existing checks.
 It advances the same combat procedure and commits through the engine, starting
-from a version-three player-save state and explicit Tick-counted inputs for both
+from a version-six player-save state and explicit Tick-counted inputs for both
 players. A replay can be repeated or commonly scaled without altering its source.
 Version-three replays hold independent cast buttons, use the seed in the initial
 Battle, and require the same source/toolchain/build identity. Previous replay
@@ -345,5 +403,6 @@ helpers and branches overall; the compact standard decoder remains. A compiled
 SoA effect-pool trial reproduced the same final facts in a fixed replay, but changed
 JSON into columns, removed aggregate equality, and requires persistence adapters
 and diagram support. The measured runs were noisy and did not justify that extra
-code for this workload. The authoritative format therefore remains unchanged at
-version three. Future changes should start from representative batched workloads.
+code for this workload. That representation remains unchanged; version four added projectile contact state, and version five replaces residual
+velocity with age-indexed distance cohorts for exact-duration knockback. Version
+six adds neutral contact/cast-origin facts. Future changes should start from representative batched workloads.

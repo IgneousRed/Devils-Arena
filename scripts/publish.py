@@ -8,6 +8,10 @@ import sys
 
 def publish(stage, output):
     stage, output = Path(stage), Path(output)
+    if not stage.is_dir() or stage.is_symlink():
+        raise ValueError(f'Build stage must be a directory: {stage}')
+    if output.is_symlink():
+        raise ValueError(f'Build output must be a directory: {output}')
     if not output.exists():
         stage.rename(output)
         return

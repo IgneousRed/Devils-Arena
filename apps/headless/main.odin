@@ -37,21 +37,27 @@ Trace :: struct {every: u32, snapshots: [dynamic]state.Save_File}
 
 main :: proc() {
 	defer free_all(context.temp_allocator)
-	if len(os.args) == 2 && os.args[1] == "--example" {
-		bytes, err := json.marshal(example(), allocator = context.temp_allocator)
+	if len(os.args) == 2 && (os.args[1] == "--example" || os.args[1] == "--example-inputs") {
+		replay := example()
+		bytes, err := json.marshal(replay, allocator = context.temp_allocator)
+		if os.args[1] == "--example-inputs" {
+			bytes, err = json.marshal(Input_Replay{replay.version, replay.build, replay.steps}, allocator = context.temp_allocator)
+		}
 		if err != nil {fail("Could not encode example replay")}
 		fmt.println(string(bytes))
 		return
 	}
-	if len(os.args) < 2 || len(os.args) % 2 != 0 {
-		fail("Usage: scripts/headless.sh replay.json [--scale factor] [--repeat count] [--trace-every ticks] [--seed value] | --example")
+	inputs_only := len(os.args) >= 2 && os.args[1] == "--inputs"
+	first_option := 3 if inputs_only else 2
+	if len(os.args) < first_option || (len(os.args) - first_option) % 2 != 0 {
+		fail("Usage: scripts/headless.sh [--inputs] replay.json [--scale factor] [--repeat count] [--trace-every ticks] [--seed value] | --example | --example-inputs")
 	}
 	scale := f64(1)
 	repetitions := u64(1)
 	seed: u32
 	seed_override := false
 	trace: Trace
-	for i := 2; i < len(os.args); i += 2 {
+	for i := first_option; i < len(os.args); i += 2 {
 		switch os.args[i] {
 		case "--scale":
 			value, ok := strconv.parse_f64(os.args[i + 1])
@@ -73,7 +79,7 @@ main :: proc() {
 			fail(fmt.tprintf("Unknown option: %s", os.args[i]))
 		}
 	}
-	file, open_error := os.open(os.args[1])
+	file, open_error := os.open(os.args[first_option - 1])
 	if open_error != nil {fail("Could not open replay")}
 	defer os.close(file)
 	size, size_error := os.file_size(file)
@@ -82,7 +88,7 @@ main :: proc() {
 	count, read_error := os.read_full(file, bytes)
 	if read_error != nil || count != len(bytes) {fail("Could not read replay")}
 	replay: Replay
-	if !decode_replay(bytes, &replay) {fail("Invalid replay JSON")}
+	if !decode_replay(bytes, &replay, inputs_only) {fail("Invalid replay JSON")}
 	if seed_override {replay.initial.facts.battle.seed = seed}
 	result := Result{seed = replay.initial.facts.battle.seed, repetitions = repetitions}
 	for repetition in 0..<repetitions {

@@ -13,7 +13,11 @@ STARTING_STAT :: f64(100)
 // Prototype tuning uses arena units and seconds; damage is a fraction of starting HP.
 ARENA_RADIUS :: f64(420)
 
-WORLD_LIMIT :: f64(560)
+// Camera framing only; not a physical world boundary.
+VIEW_RADIUS :: f64(560)
+
+// 50 fixed 100 Hz Ticks = 0.5 seconds per independent knockback.
+KNOCKBACK_TICKS :: 50
 
 BODY_RADIUS :: f64(18)
 
@@ -43,11 +47,11 @@ EFFECT_LIMIT :: 32
 SPELLS := [Spell]Spell_Definition{
 	.None = {},
 	.Fireball = {item = "Ember Wand", name = "Fireball", description = "An aimed fireball. Hit the dummy to push it toward lava.",
-		cooldown = 1.4, damage = 0.12, knockback = 260, projectile_speed = 560, radius = 12, lifetime = 1.8},
+		cooldown = 1.4, damage = 0.12, knockback = 52, projectile_speed = 560, radius = 12, lifetime = 1.8},
 	.Lightning = {item = "Storm Rod", name = "Lightning", description = "An instant straight strike with a strong push.",
-		cooldown = 3, damage = 0.10, knockback = 340, radius = 14, lifetime = 0.16},
+		cooldown = 3, damage = 0.10, knockback = 68, range = 1120 * 1.4142135623730951, radius = 14, lifetime = 0.16},
 	.Meteor = {item = "Fallen Star", name = "Meteor", description = "A marked blast lands after a short delay. Aim ahead.",
-		cooldown = 4.5, damage = 0.24, knockback = 420, radius = 90, lifetime = 0.9},
+		cooldown = 4.5, damage = 0.24, knockback = 84, radius = 90, lifetime = 0.9},
 	.Teleport = {item = "Rift Stone", name = "Teleport", description = "Blink toward the cursor, up to 240 arena units.",
 		cooldown = 3.5, range = 240, radius = 24, lifetime = 0.25},
 	.Swap = {item = "Mirror Charm", name = "Swap", description = "A projectile that exchanges your position with its target.",

@@ -6,6 +6,41 @@ import {runInNewContext} from 'node:vm';
 const source = readFileSync(new URL('../web/dev.js', import.meta.url), 'utf8');
 const SNAPSHOT = 'devils-due.dev.snapshot';
 
+test('replay teardown failure still removes the player and resumes the live game', async () => {
+  const recordingSource = readFileSync(new URL('../web/recording.js', import.meta.url), 'utf8');
+  const elements = {button:{}, input:{}, '[role=status]':{textContent:''}};
+  let removed = false, focused = false;
+  const player = {
+    style:{}, contentWindow:{devilRecording:{
+      ready:Promise.resolve(), run:async () => ({frames:0}),
+      dispose() {throw new Error('teardown fixture');},
+    }},
+    set src(value) {queueMicrotask(() => this.onload());},
+  };
+  const context = {
+    location:{search:'', pathname:'/game/'}, window:{}, TextEncoder, TextDecoder,
+    setTimeout, clearTimeout,
+    document:{
+      createElement(tag) {
+        if (tag === 'details') return {style:{}, querySelector:selector => elements[selector]};
+        if (tag === 'iframe') return player;
+        return {style:{}, append() {}, remove() {removed = true;}};
+      },
+      body:{append() {}}, getElementById:() => ({focus() {focused = true;}}),
+    },
+  };
+  runInNewContext(recordingSource, context);
+  const api = context.window.devilRecording;
+  const build = 'a'.repeat(64);
+  api.capture(JSON.stringify({format:1, build, initial:{version:6}}));
+  api.attach({});
+  const recording = `${JSON.stringify({format:1, build, initial:{version:6}})}\n${JSON.stringify({final:{version:6}})}\n`;
+  await assert.rejects(api.verify(recording), /teardown fixture/);
+  assert.equal(api.playing, false, 'A failed Wasm teardown must not leave live frames paused');
+  assert.equal(removed, true, 'Remove the isolated player even if its teardown fails');
+  assert.equal(focused, true, 'Return keyboard input to the live game');
+});
+
 test('replay upload reports startup failure instead of waiting indefinitely', async () => {
   const recordingSource = readFileSync(new URL('../web/recording.js', import.meta.url), 'utf8');
   const elements = {button:{}, input:{}, '[role=status]':{textContent:''}};
@@ -61,7 +96,7 @@ function recovery(snapshot, archives = [], rejectArchive = false) {
     TextDecoder, TextEncoder, Uint8Array,
   };
   const memory = {buffer:new ArrayBuffer(16384)};
-  let live = JSON.stringify({...JSON.parse(snapshot), version:3});
+  let live = JSON.stringify({...JSON.parse(snapshot), version:6});
   const exports = {
     memory, web_reload_capacity:() => 16384, web_reload_buffer:() => 0,
     web_restore:() => true,
@@ -90,7 +125,7 @@ test('distinct originals from the same schema survive later capture', () => {
   assert.equal(run.values.get(`${SNAPSHOT}.v2`), first);
   assert.equal(run.values.get(`${SNAPSHOT}.v2.1`), second);
   assert.equal(run.values.size, 3);
-  assert.equal(JSON.parse(run.values.get(SNAPSHOT)).version, 3);
+  assert.equal(JSON.parse(run.values.get(SNAPSHOT)).version, 6);
 });
 
 test('archive failure keeps the original recovery data', () => {
@@ -103,7 +138,7 @@ test('archive failure keeps the original recovery data', () => {
 });
 
 test('a hidden tab can wait for its first frame without rejecting the build', () => {
-  const original = JSON.stringify({version:3, data:{marker:'retained'}});
+  const original = JSON.stringify({version:6, data:{marker:'retained'}});
   const run = recovery(original);
   assert.equal(run.api.ready(run.exports), true);
   const queuedTimeout = [...run.timers.values()][0];
@@ -120,7 +155,7 @@ test('a hidden tab can wait for its first frame without rejecting the build', ()
 });
 
 test('a visible startup that never draws still times out', () => {
-  const original = JSON.stringify({version:3, data:{marker:'retained'}});
+  const original = JSON.stringify({version:6, data:{marker:'retained'}});
   const run = recovery(original);
   assert.equal(run.api.ready(run.exports), true);
   [...run.timers.values()][0]();
@@ -129,11 +164,11 @@ test('a visible startup that never draws still times out', () => {
 });
 
 test('a running game failure preserves progress and can load a source fix', async () => {
-  const original = JSON.stringify({version:3, data:{marker:'before startup'}});
+  const original = JSON.stringify({version:6, data:{marker:'before startup'}});
   const run = recovery(original);
   assert.equal(run.api.ready(run.exports), true);
   assert.equal(run.api.started(run.exports), true);
-  const latest = {version:3, data:{marker:'progress after startup'}};
+  const latest = {version:6, data:{marker:'progress after startup'}};
   run.setSnapshot(latest);
   run.api.failed(new Error('render fixture'));
   assert.deepEqual(JSON.parse(run.values.get(SNAPSHOT)), latest, 'Capture the last committed state when the frame loop stops');
@@ -152,7 +187,7 @@ test('a running game failure preserves progress and can load a source fix', asyn
 });
 
 test('failed capture after a running game error retains recovery data and permits a later retry', async () => {
-  const original = JSON.stringify({version:3, data:{marker:'retained'}});
+  const original = JSON.stringify({version:6, data:{marker:'retained'}});
   const run = recovery(original);
   assert.equal(run.api.ready(run.exports), true);
   assert.equal(run.api.started(run.exports), true);
@@ -168,7 +203,7 @@ test('failed capture after a running game error retains recovery data and permit
 });
 
 test('failed startup acknowledgment cannot expose a running recovery API', async () => {
-  const original = JSON.stringify({version:3, data:{marker:'retained'}});
+  const original = JSON.stringify({version:6, data:{marker:'retained'}});
   const run = recovery(original);
   assert.equal(run.api.ready(run.exports), true);
   const read = run.storage.getItem;
@@ -186,11 +221,11 @@ test('failed startup acknowledgment cannot expose a running recovery API', async
 });
 
 test('source navigation waits for a successful snapshot write and retries after storage recovers', async () => {
-  const original = JSON.stringify({version:3, data:{marker:'before startup'}});
+  const original = JSON.stringify({version:6, data:{marker:'before startup'}});
   const run = recovery(original);
   assert.equal(run.api.ready(run.exports), true);
   assert.equal(run.api.started(run.exports), true);
-  const latest = {version:3, data:{marker:'latest'}};
+  const latest = {version:6, data:{marker:'latest'}};
   run.setSnapshot(latest);
   const write = run.storage.setItem;
   run.storage.setItem = () => {throw new Error('storage full');};

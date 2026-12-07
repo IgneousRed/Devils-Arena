@@ -135,7 +135,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Length', str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != 'HEAD':
+            self.wfile.write(data)
+
+    def do_HEAD(self):
+        # HEAD must use the same route allowlist as GET, not the inherited
+        # filesystem handler (which also exposes unpublished build files).
+        self.do_GET()
 
     def do_GET(self):
         path = urlsplit(self.path).path

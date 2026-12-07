@@ -13,6 +13,7 @@ import "../engine"
 import "../functions"
 import "../procedures"
 import "../state"
+import "../views"
 when ODIN_OS == .JS {
 	foreign import browser "env"
 }
@@ -90,10 +91,15 @@ restore :: proc(bytes: []u8, replay := false) -> bool {
 }
 
 // The application chooses tick scheduling; procedures alone change combat facts.
-tick :: proc(input: state.Battle_Input) -> bool {
+tick :: proc(input: state.Battle_Input, damage: ^views.Damage_Events = nil) -> bool {
+	if damage != nil {damage^ = {}}
 	tx := engine.begin()
-	if !procedures.battle_tick(&tx.data.facts, {input, {}}) {notify(.Rules_Undefined); return false}
-	if commit(&tx) {return true}
+	observed: views.Damage_Events
+	if !procedures.battle_tick(&tx.data.facts, {input, {}}, &observed if damage != nil else nil) {notify(.Rules_Undefined); return false}
+	if commit(&tx) {
+		if damage != nil {damage^ = observed}
+		return true
+	}
 	notify(.Invalid_Data)
 	return false
 }

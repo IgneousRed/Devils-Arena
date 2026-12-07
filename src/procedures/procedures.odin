@@ -27,16 +27,13 @@ LAVA_SCALE :: f64(1e-8)
 @(private = "file")
 SPAWN_OFFSET :: f64(170)
 
-@(private = "file")
-KNOCKBACK_DRAG :: f64(5)
-
 // -------------------------------- Types --------------------------------
 
 // ---------------- File ----------------
 
 // Tick-local increments: no effect reads another effect's output.
 @(private = "file")
-Battle_Change :: struct {health, armor, x, y, vx, vy: f64}
+Battle_Change :: struct {health, armor, x, y, knockback_x, knockback_y: f64}
 
 // -------------------------------- Procedures --------------------------------
 
@@ -66,6 +63,7 @@ reduce :: proc(tx: ^engine.Transaction, command: state.Command) {
 	case .Pick_Items:
 		tx.data.facts.battle = {seed = tx.data.facts.battle.seed}
 		tx.data.facts.spells = {}
+		tx.data.facts.knockbacks = {}
 		tx.data.facts.cooldowns = {}
 		for &body in tx.data.facts.bodies {body.lava_ticks = 0}
 		tx.data.ui.scroll = 0
@@ -89,15 +87,18 @@ start_battle :: proc(facts: ^state.Facts) {
 		for spell, slot in items {facts.cooldowns[id][slot] = catalog.SPELLS[spell].cooldown}
 	}
 	facts.spells = {}
+	facts.knockbacks = {}
 	facts.battle = {phase = .Active, seed = seed}
 }
 
-battle_tick :: proc(facts: ^state.Facts, inputs: [catalog.COMBATANT_COUNT]state.Battle_Input) -> bool {
+battle_tick :: proc(facts: ^state.Facts, inputs: [catalog.COMBATANT_COUNT]state.Battle_Input, damage: ^views.Damage_Events = nil) -> bool {
+	if damage != nil {damage^ = {}}
 	if facts.battle.phase != .Active {return true}
 	before := facts^
 	outcomes, defined := battle_outcomes(&before)
 	if !defined {return false}
 	changes: [catalog.COMBATANT_COUNT]Battle_Change
+	facts.knockbacks = {}
 	dt := catalog.TICK_SECONDS
 	radius := functions.arena_radius(before.battle.ticks)
 	for body, id in before.bodies {
@@ -105,19 +106,22 @@ battle_tick :: proc(facts: ^state.Facts, inputs: [catalog.COMBATANT_COUNT]state.
 		mx, my := clamp(input.move_x, -1, 1), clamp(input.move_y, -1, 1)
 		length := math.sqrt(mx * mx + my * my)
 		if length > 1 {mx /= length; my /= length}
-		changes[id] = {
-			x = (mx * catalog.MOVE_SPEED + body.vx) * dt,
-			y = (my * catalog.MOVE_SPEED + body.vy) * dt,
-			vx = -body.vx * (KNOCKBACK_DRAG * dt),
-			vy = -body.vy * (KNOCKBACK_DRAG * dt),
+		changes[id] = {x = mx * catalog.MOVE_SPEED * dt, y = my * catalog.MOVE_SPEED * dt}
+		for impulse, age in before.knockbacks[id] {
+			if impulse.x == 0 && impulse.y == 0 {continue}
+			fraction := functions.knockback_fraction(age + 1) - functions.knockback_fraction(age)
+			changes[id].x += impulse.x * fraction
+			changes[id].y += impulse.y * fraction
+			if age + 1 < catalog.KNOCKBACK_TICKS {facts.knockbacks[id][age + 1] = impulse}
 		}
 		if body.x * body.x + body.y * body.y > radius * radius {
 			facts.bodies[id].lava_ticks += 1
 			exposure := f64(facts.bodies[id].lava_ticks)
-			damage := body.starting_health * (LAVA_SCALE * exposure * exposure)
-			health, armor := functions.armor_damage(before.combatants[id], damage)
+			lava_damage := body.starting_health * (LAVA_SCALE * exposure * exposure)
+			health, armor := functions.armor_damage(before.combatants[id], lava_damage)
 			changes[id].health -= health
 			changes[id].armor -= armor
+			if damage != nil {damage.lava[id], damage.lava_active[id] = health, true}
 		}
 	}
 	for &spell in facts.spells {
@@ -125,32 +129,63 @@ battle_tick :: proc(facts: ^state.Facts, inputs: [catalog.COMBATANT_COUNT]state.
 		if spell.remaining <= 0 {spell = {}; continue}
 		previous := spell.remaining
 		spell.remaining = max(0, previous - dt)
-		target := 1 - int(spell.owner)
-		body := before.bodies[target]
 		definition := catalog.SPELLS[spell.spell]
-		multiplier := functions.spell_multiplier(outcomes, int(spell.owner))
 		switch spell.spell {
 		case .Fireball, .Swap:
 			nx, ny := spell.x + spell.vx * dt, spell.y + spell.vy * dt
-			if functions.segment_hits(spell.x, spell.y, nx, ny, body.x, body.y, catalog.BODY_RADIUS + definition.radius) {
-				if multiplier != 0 {
-					if spell.spell == .Swap {
-						caster := before.bodies[spell.owner]
-						changes[spell.owner].x += body.x - caster.x
-						changes[spell.owner].y += body.y - caster.y
-						changes[target].x += caster.x - body.x
-						changes[target].y += caster.y - body.y
-					} else {hit(&before, &changes[target], target, definition, multiplier, spell.vx, spell.vy)}
-				}
-				spell = {}
-				continue
+			contact_radius := catalog.BODY_RADIUS + definition.radius
+			entries: [catalog.COMBATANT_COUNT]f64
+			eligible: [catalog.COMBATANT_COUNT]bool
+			contacts: [catalog.COMBATANT_COUNT]bool
+			for body, target in before.bodies {
+				starts_inside := functions.segment_hits(spell.x, spell.y, spell.x, spell.y, body.x, body.y, contact_radius)
+				entry, collides := functions.segment_entry(spell.x, spell.y, nx, ny, body.x, body.y, contact_radius)
+				entries[target], eligible[target] = entry, collides && (!spell.contacts[target] || !starts_inside)
+				contacts[target] = functions.segment_hits(nx, ny, nx, ny, body.x, body.y, contact_radius)
 			}
-			spell.x, spell.y = nx, ny
+			// Successful hits consume the projectile; dodges let it continue to
+			// later contacts in the same sweep. Equal entries use stable ID order.
+			order := [2]int{0, 1}
+			if entries[1] < entries[0] {order = {1, 0}}
+			for target in order {
+				if !eligible[target] {continue}
+				caster := int(spell.caster)
+				self_swap := spell.spell == .Swap && caster == target
+				if !self_swap && caster == target && !outcomes.self_defined[caster] {
+					facts^ = before
+					if damage != nil {damage^ = {}}
+					return false
+				}
+				multiplier := f64(1) if self_swap else functions.spell_multiplier(outcomes, caster, target)
+				if multiplier == 0 {continue}
+				body := before.bodies[target]
+				if self_swap {
+					changes[target].x += spell.cast_x - body.x
+					changes[target].y += spell.cast_y - body.y
+				} else if spell.spell == .Swap {
+					source := before.bodies[caster]
+					changes[caster].x += body.x - source.x
+					changes[caster].y += body.y - source.y
+					changes[target].x += source.x - body.x
+					changes[target].y += source.y - body.y
+				} else {hit(&before, &changes[target], target, definition, multiplier, spell.vx, spell.vy, damage)}
+				spell = {}
+				break
+			}
+			if spell.spell != .None {spell.contacts, spell.x, spell.y = contacts, nx, ny}
 		case .Meteor:
-			if previous > catalog.METEOR_FLASH_SECONDS && spell.remaining <= catalog.METEOR_FLASH_SECONDS && multiplier != 0 {
-				dx, dy := body.x - spell.x, body.y - spell.y
-				if dx * dx + dy * dy <= (definition.radius + catalog.BODY_RADIUS) * (definition.radius + catalog.BODY_RADIUS) {
-					hit(&before, &changes[target], target, definition, multiplier, dx, dy)
+			if previous > catalog.METEOR_FLASH_SECONDS && spell.remaining <= catalog.METEOR_FLASH_SECONDS {
+				for body, target in before.bodies {
+					dx, dy := body.x - spell.x, body.y - spell.y
+					if dx * dx + dy * dy > (definition.radius + catalog.BODY_RADIUS) * (definition.radius + catalog.BODY_RADIUS) {continue}
+					caster := int(spell.caster)
+					if caster == target && !outcomes.self_defined[caster] {
+						facts^ = before
+						if damage != nil {damage^ = {}}
+						return false
+					}
+					multiplier := functions.spell_multiplier(outcomes, caster, target)
+					if multiplier != 0 {hit(&before, &changes[target], target, definition, multiplier, dx, dy, damage)}
 				}
 			}
 		case .None, .Lightning, .Teleport:
@@ -188,21 +223,21 @@ battle_tick :: proc(facts: ^state.Facts, inputs: [catalog.COMBATANT_COUNT]state.
 					ax, ay := input.aim_x, input.aim_y
 					if ax == caster.x && ay == caster.y {ax, ay = target.x, target.y}
 					dx, dy := functions.direction(ax - caster.x, ay - caster.y)
-					effect := state.Spell_Effect{spell = spell, owner = u8(id), x = caster.x, y = caster.y, remaining = definition.lifetime}
+					effect := state.Spell_Effect{spell = spell, caster = u8(id), x = caster.x, y = caster.y,
+						cast_x = caster.x, cast_y = caster.y, remaining = definition.lifetime}
 					switch spell {
 					case .Fireball, .Swap:
 						effect.vx, effect.vy = dx * definition.projectile_speed, dy * definition.projectile_speed
-						effect.x += dx * (catalog.BODY_RADIUS + definition.radius)
-						effect.y += dy * (catalog.BODY_RADIUS + definition.radius)
+						effect.contacts[id] = true
 					case .Lightning:
-						effect.vx, effect.vy = dx * (catalog.WORLD_LIMIT * 2 * math.SQRT_TWO), dy * (catalog.WORLD_LIMIT * 2 * math.SQRT_TWO)
-						multiplier := functions.spell_multiplier(outcomes, id)
+						effect.vx, effect.vy = dx * definition.range, dy * definition.range
+						multiplier := functions.spell_multiplier(outcomes, id, target_id)
 						if multiplier != 0 && functions.segment_hits(caster.x, caster.y, caster.x + effect.vx, caster.y + effect.vy,
 							target.x, target.y, catalog.BODY_RADIUS + definition.radius) {
-							hit(&before, &changes[target_id], target_id, definition, multiplier, dx, dy)
+							hit(&before, &changes[target_id], target_id, definition, multiplier, dx, dy, damage)
 						}
 					case .Meteor:
-						effect.x, effect.y = functions.clamp_target(ax, ay)
+						effect.x, effect.y = ax, ay
 					case .Teleport:
 						distance := min(definition.range, math.hypot(ax - caster.x, ay - caster.y))
 						changes[id].x += dx * distance
@@ -218,8 +253,8 @@ battle_tick :: proc(facts: ^state.Facts, inputs: [catalog.COMBATANT_COUNT]state.
 	}
 	for change, id in changes {
 		body := before.bodies[id]
-		facts.bodies[id].x, facts.bodies[id].y = functions.clamp_target(body.x + change.x, body.y + change.y)
-		facts.bodies[id].vx, facts.bodies[id].vy = body.vx + change.vx, body.vy + change.vy
+		facts.bodies[id].x, facts.bodies[id].y = body.x + change.x, body.y + change.y
+		facts.knockbacks[id][0] = {change.knockback_x, change.knockback_y}
 		stats := before.combatants[id]
 		facts.combatants[id].health = max(0, stats.health + change.health)
 		facts.combatants[id].armor = max(0, stats.armor + change.armor)
@@ -247,8 +282,14 @@ battle_outcomes :: proc(facts: ^state.Facts) -> (outcomes: views.Battle_Outcomes
 	generator := rand.default_random_generator(&random)
 	for c, id in facts.combatants {
 		opponent := facts.combatants[1 - id]
-		outcomes.critical[id] = rand.float64(generator) < functions.stat_share(c.mastery, opponent.reflex)
-		outcomes.dodge[id] = rand.float64(generator) < functions.stat_share(c.reflex, opponent.mastery)
+		critical_roll, dodge_roll := rand.float64(generator), rand.float64(generator)
+		outcomes.critical[id] = critical_roll < functions.stat_share(c.mastery, opponent.reflex)
+		outcomes.dodge[id] = dodge_roll < functions.stat_share(c.reflex, opponent.mastery)
+		outcomes.self_defined[id] = max(c.mastery, c.reflex) > 0
+		if outcomes.self_defined[id] {
+			outcomes.self_critical[id] = critical_roll < functions.stat_share(c.mastery, c.reflex)
+			outcomes.self_dodge[id] = dodge_roll < functions.stat_share(c.reflex, c.mastery)
+		}
 	}
 	return outcomes, true
 }
@@ -256,12 +297,18 @@ battle_outcomes :: proc(facts: ^state.Facts) -> (outcomes: views.Battle_Outcomes
 // ---------------- File ----------------
 
 @(private = "file")
-hit :: proc(before: ^state.Facts, change: ^Battle_Change, target: int, definition: catalog.Spell_Definition, multiplier, x, y: f64) {
+hit :: proc(before: ^state.Facts, change: ^Battle_Change, target: int, definition: catalog.Spell_Definition, multiplier, x, y: f64, damage_events: ^views.Damage_Events) {
 	dx, dy := functions.direction(x, y)
 	damage := definition.damage * before.bodies[target].starting_health * multiplier
 	health, armor := functions.armor_damage(before.combatants[target], damage)
 	change.health -= health
 	change.armor -= armor
-	change.vx += dx * definition.knockback
-	change.vy += dy * definition.knockback
+	change.knockback_x += dx * definition.knockback * multiplier
+	change.knockback_y += dy * definition.knockback * multiplier
+	if damage_events != nil && health > 0 {
+		// A blast can hit each character; Lightning ignores only its initial caster contact.
+		damage_events.hits[damage_events.count] = {target = u8(target), x = before.bodies[target].x,
+			y = before.bodies[target].y, amount = health, critical = multiplier == 2}
+		damage_events.count += 1
+	}
 }

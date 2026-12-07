@@ -61,6 +61,27 @@ const controls = page => page.evaluate(() => {
 });
 
 async function click(page, kind, combatant = 0, acknowledged) {
+  if (kind !== 'Panel_None' && kind.startsWith('Panel_') && (await controls(page)).some(item => item.kind === kind && item.active)) return;
+  // Navigate real utility panels instead of relying on permanently exposed tools.
+  if (!(await controls(page)).some(item => item.kind === kind)) {
+    if (kind === 'Reset') {
+      await click(page, 'Panel_Menu');
+      await click(page, 'Panel_Clear_Progress');
+    } else if (['Save', 'Load', 'Restart_Battle', 'Pick_Items'].includes(kind)) {
+      await click(page, 'Panel_Menu');
+    } else if (['Select', 'Cycle_Speed'].includes(kind)) {
+      await click(page, 'Panel_Inspector');
+    }
+  }
+  if (!acknowledged && kind.startsWith('Panel_')) {
+    acknowledged = () => waitFor(async () => {
+      const current = await controls(page);
+      if (kind === 'Panel_Clear_Progress') return current.some(item => item.kind === 'Reset');
+      if (kind === 'Panel_Details') return current.some(item => item.kind === 'Select') && !current.some(item => item.kind === 'Cycle_Speed');
+      return kind === 'Panel_None' ? !current.some(item => item.kind === 'Panel_None')
+        : current.some(item => item.kind === kind && item.active);
+    }, `${kind} panel was not opened`);
+  }
   if (!acknowledged) {
     const before = (await snapshot(page)).data;
     acknowledged = () => waitFor(async () => {
@@ -136,6 +157,9 @@ try {
       const pressFixture = await snapshot(page);
       pressFixture.data.facts.combatants[1].health = 1;
       assert.ok(await restore(page, pressFixture));
+      await click(page, 'Panel_Menu');
+      await click(page, 'Panel_Clear_Progress');
+      assert.equal((await snapshot(page)).data.facts.combatants[1].health, 1, 'Opening clear confirmation must not clear progress');
       const select = (await controls(page)).find(control => control.kind === 'Reset').rect;
       await page.evaluate(() => {window.suspendGameFrames = true;});
       await page.mouse.move(select.x + select.width / 2, select.y + select.height / 2);
@@ -156,6 +180,14 @@ try {
       assert.equal((await snapshot(page)).data.facts.combatants[1].health, 0, 'Acknowledgment keeps the press available until sampled');
       await page.screenshot({path:resolve(fixture, `${name}-desktop.png`)});
       assert.equal((await snapshot(page)).data.ui.selected, 0);
+      assert.equal(await page.locator('details').isVisible(), false, 'Replay utilities stay out of the normal play surface');
+      await click(page, 'Panel_Menu');
+      await page.locator('details').waitFor({state:'visible'});
+      await click(page, 'Panel_Details');
+      assert.ok(!(await controls(page)).some(item => item.kind === 'Cycle_Speed'), 'Player details omit development speed controls');
+      await click(page, 'Panel_None');
+      await click(page, 'Panel_Controls');
+      await click(page, 'Panel_None');
       assert.ok(!(await controls(page)).some(item => item.kind === 'Start_Battle'),
         'Empty inventories must explain the requirement instead of offering entry');
       await click(page, 'Select', 1, () => waitFor(
@@ -256,7 +288,7 @@ try {
       assert.deepEqual(await snapshot(page), before);
       for (const malformed of [
         '['.repeat(8000) + ']'.repeat(8000),
-        JSON.stringify(before).replace('"version":3', '"version":18446744073709551617'),
+        JSON.stringify(before).replace('"version":6', '"version":18446744073709551617'),
       ]) {
         assert.equal(await page.evaluate(data => {
           const bytes = new TextEncoder().encode(data);
@@ -266,9 +298,10 @@ try {
         assert.deepEqual(await snapshot(page), before, 'Malformed JSON cannot terminate or change the Wasm instance');
       }
 
+      await click(page, 'Panel_Inspector');
       await page.setViewportSize({width:375, height:480});
       await frames(page);
-      await page.mouse.move(180, 300);
+      await page.mouse.move(180, 200);
       await page.mouse.wheel(0, 400);
       await frames(page);
       assert.ok((await snapshot(page)).data.ui.scroll > 0, 'Narrow view must scroll');
@@ -277,6 +310,7 @@ try {
       assert.ok(await restore(page, excess));
       await frames(page);
       const priorY = (await controls(page)).find(item => item.kind === 'Cycle_Speed').rect.y;
+      await page.mouse.move(180, 200);
       await page.mouse.wheel(0, -24);
       await frames(page);
       assert.ok((await controls(page)).find(item => item.kind === 'Cycle_Speed').rect.y > priorY,
@@ -321,7 +355,7 @@ try {
         assert.deepEqual(await snapshot(page), preserved, 'A source fix can resume the stopped game from its latest facts');
         console.log('chromium: running-frame failure preserves progress and reloads a source fix');
         for (const [relative, from, to] of [
-          ['src/state/state.odin', 'RELOAD_VERSION :: u32(3)', 'RELOAD_VERSION :: u32(99)'],
+          ['src/state/state.odin', 'RELOAD_VERSION :: u32(6)', 'RELOAD_VERSION :: u32(99)'],
           ['web/index.html', 'wasmExports.web_frame(', '(() => {throw new Error("first-frame fixture");})('],
         ]) {
           const previous = page.url();
@@ -367,6 +401,21 @@ try {
       await page.screenshot({path:resolve(fixture, `${name}-fractional-health.png`)});
       assert.ok(await restore(page, battle));
       const arena = (await controls(page)).find(item => item.kind === 'Arena').rect;
+      assert.ok(arena.height > 500, 'Battle must use available desktop height, not a fixed 400px panel');
+      assert.ok(arena.y >= 0 && arena.y + arena.height <= 800, 'Battle stays inside the viewport');
+      assert.ok(!(await controls(page)).some(item => ['Select', 'Cycle_Speed', 'Save', 'Load', 'Reset'].includes(item.kind)),
+        'Development and session tools are not permanently visible during play');
+      await page.setViewportSize({width:375, height:640});
+      await frames(page);
+      const narrowArena = (await controls(page)).find(item => item.kind === 'Arena').rect;
+      assert.ok(narrowArena.height > 250 && narrowArena.y + narrowArena.height <= 640,
+        'Narrow battle keeps the arena visible above the wrapped spell bar');
+      const scrollBefore = (await snapshot(page)).data.ui.scroll;
+      await page.mouse.wheel(0, 500);
+      await frames(page);
+      assert.equal((await snapshot(page)).data.ui.scroll, scrollBefore, 'Battle cannot scroll out of view');
+      await page.setViewportSize({width:960, height:800});
+      await frames(page);
       const scale = Math.min(arena.width, arena.height) / 1120;
       const center = {x:arena.x + arena.width / 2, y:arena.y + arena.height / 2};
       await page.mouse.move(center.x + 170 * scale, center.y);
@@ -417,10 +466,34 @@ try {
       assert.equal(battle.data.facts.items[0].filter(Boolean).length, 5);
       // Upgrade a complete v1 development snapshot and retain the original source.
       await click(page, 'Pick_Items');
+      const legacy3 = structuredClone(battle);
+      legacy3.version = 3;
+      delete legacy3.data.facts.knockbacks;
+      for (const body of legacy3.data.facts.bodies) {body.vx = 0; body.vy = 0;}
+      for (const spell of legacy3.data.facts.spells) {spell.owner = spell.caster; delete spell.caster; delete spell.contacts; delete spell.cast_x; delete spell.cast_y;}
+      for (const c of legacy3.data.facts.combatants) c.speed = 0; // Freeze ticks after restoration.
+      await page.evaluate(data => {
+        sessionStorage.setItem('devils-due.dev.snapshot', JSON.stringify(data));
+        window.addEventListener('pagehide', () => sessionStorage.setItem('devils-due.dev.snapshot', JSON.stringify(data)), {once:true});
+      }, legacy3);
+      await page.reload();
+      await ready(page);
+      const upgraded3 = await snapshot(page);
+      assert.equal(upgraded3.version, 6);
+      assert.deepEqual(upgraded3.data.facts, {...legacy3.data.facts,
+        bodies:legacy3.data.facts.bodies.map(({vx,vy,...body}) => body),
+        knockbacks:[0,1].map(() => Array.from({length:50},()=>({x:0,y:0}))),
+        spells:battle.data.facts.spells});
+      assert.deepEqual(upgraded3.data.ui, legacy3.data.ui);
+      assert.deepEqual(JSON.parse(await page.evaluate(() => sessionStorage.getItem('devils-due.dev.snapshot.v3'))), legacy3,
+        'A pre-contact recovery snapshot remains archived unchanged');
       const legacy2 = structuredClone(battle);
       legacy2.version = 2;
+      delete legacy2.data.facts.knockbacks;
+      for (const body of legacy2.data.facts.bodies) {body.vx = 0; body.vy = 0;}
       delete legacy2.data.facts.battle.seed;
       for (const body of legacy2.data.facts.bodies) delete body.lava_ticks;
+      for (const spell of legacy2.data.facts.spells) {spell.owner = spell.caster; delete spell.caster; delete spell.contacts; delete spell.cast_x; delete spell.cast_y;}
       for (const c of legacy2.data.facts.combatants) {
         delete c.reflex;
         delete c.mastery;
@@ -434,7 +507,7 @@ try {
       await page.reload();
       await ready(page);
       const upgraded2 = await snapshot(page);
-      assert.equal(upgraded2.version, 3);
+      assert.equal(upgraded2.version, 6);
       assert.equal(upgraded2.data.facts.battle.ticks, legacy2.data.facts.battle.ticks);
       assert.deepEqual(upgraded2.data.facts.cooldowns, legacy2.data.facts.cooldowns);
       assert.equal(upgraded2.data.notice, 6, 'An undefined zero-Speed ratio pauses without resetting progress');
@@ -442,7 +515,7 @@ try {
       const legacy = structuredClone(preserved);
       for (const c of legacy.data.facts.combatants) {delete c.reflex; delete c.mastery; c.agility = 6;}
       legacy.version = 1;
-      for (const key of ['items', 'cooldowns', 'bodies', 'battle', 'spells']) delete legacy.data.facts[key];
+      for (const key of ['items', 'cooldowns', 'bodies', 'battle', 'spells', 'knockbacks']) delete legacy.data.facts[key];
       await page.evaluate(data => {
         sessionStorage.setItem('devils-due.dev.snapshot', JSON.stringify(data));
         window.addEventListener('pagehide', () => sessionStorage.setItem('devils-due.dev.snapshot', JSON.stringify(data)), {once:true});
@@ -450,11 +523,11 @@ try {
       await page.reload();
       await ready(page);
       const migrated = await snapshot(page);
-      assert.equal(migrated.version, 3);
+      assert.equal(migrated.version, 6);
       assert.deepEqual(migrated.data.facts.combatants, legacy.data.facts.combatants.map(({agility, ...c}) => ({...c, reflex:100, mastery:100})));
       assert.deepEqual(migrated.data.ui, legacy.data.ui);
       assert.deepEqual(JSON.parse(await page.evaluate(() => sessionStorage.getItem('devils-due.dev.snapshot.v1'))), legacy);
-      console.log(`${name}: item picks, WASD, aimed casting, cooldowns, dummy knockback, held casts, restart and v1/v2 migration passed`);
+      console.log(`${name}: item picks, WASD, aimed casting, cooldowns, dummy knockback, held casts, restart and v1/v2/v3 migration passed`);
       await page.screenshot({path:resolve(fixture, `${name}.png`)});
       assert.deepEqual(errors, [], 'No uncaught browser errors');
       const interrupted = await context.newPage();

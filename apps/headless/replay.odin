@@ -38,6 +38,9 @@ Replay :: struct {
 	steps: []Step,
 }
 
+// Compact control sequence for the existing example battle, not a player save.
+Input_Replay :: struct {version: u32, build: string, steps: []Step}
+
 // ---------------- File ----------------
 
 @(private = "file")
@@ -47,10 +50,16 @@ Step :: struct {ticks: u32, inputs: [catalog.COMBATANT_COUNT]state.Battle_Input}
 
 // ---------------- Package ----------------
 
-decode_replay :: proc(bytes: []u8, output: ^Replay) -> bool {
+decode_replay :: proc(bytes: []u8, output: ^Replay, inputs_only := false) -> bool {
 	current: Replay
 	if state.APPLICATION_VERSION == "unversioned" {return false}
-	if !functions.decode_json(bytes, &current, MAX_REPLAY_BYTES) || current.version != REPLAY_VERSION ||
+	if inputs_only {
+		inputs: Input_Replay
+		if !functions.decode_json(bytes, &inputs, MAX_REPLAY_BYTES) {return false}
+		current = example()
+		current.version, current.build, current.steps = inputs.version, inputs.build, inputs.steps
+	} else if !functions.decode_json(bytes, &current, MAX_REPLAY_BYTES) {return false}
+	if current.version != REPLAY_VERSION ||
 	   current.build != state.APPLICATION_VERSION || current.initial.version != state.SAVE_VERSION {return false}
 	output^ = current
 	return true
