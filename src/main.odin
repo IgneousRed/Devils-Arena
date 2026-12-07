@@ -75,7 +75,7 @@ main :: proc() {
 				if !functions.valid_frame_input(event.frame) {panic("Invalid recorded frame")}
 				if event.frame.width != rl.GetScreenWidth() || event.frame.height != rl.GetScreenHeight() {rl.SetWindowSize(event.frame.width, event.frame.height)}
 				update_game(event.frame, event.storage, true)
-			case .Restore: effects.restore(event.data, true)
+			case .Restore: if effects.restore(event.data, true) {damage_feedback = {}}
 			case .Storage: panic("Orphaned storage result")
 			}
 		}

@@ -31,6 +31,15 @@ replay_and_common_scaling :: proc(t: ^testing.T) {
 	testing.expect(t, err == nil && functions.decode_json(bytes, &decoded, MAX_REPLAY_BYTES))
 	first, ticks, ok := run(&decoded)
 	testing.expect(t, ok && ticks > 0 && ticks <= catalog.BATTLE_TICKS && first.battle.phase != .Active)
+	compact, compact_err := json.marshal(Input_Replay{replay.version, replay.build, replay.steps}, allocator = context.temp_allocator)
+	input_replay: Replay
+	testing.expect(t, compact_err == nil && len(compact) <= 4096 && decode_replay(compact, &input_replay, true),
+		"Compact controls stay within the fuzz input cap without serializing all saved-state arrays")
+	input_result, input_ticks, input_ok := run(&input_replay)
+	testing.expect(t, input_ok && input_ticks == ticks && input_result == first,
+		"Compact controls and full-state replay use the same initial example and real simulation")
+	testing.expect(t, !decode_replay(bytes, &input_replay, true) && !decode_replay(compact, &input_replay),
+		"Full-state and compact inputs require their explicit modes")
 	second, second_ticks, second_ok := run(&decoded)
 	testing.expect(t, second_ok && first == second && ticks == second_ticks, "Identical replays reproduce complete facts")
 	direct := decoded.initial.facts
@@ -49,14 +58,14 @@ replay_and_common_scaling :: proc(t: ^testing.T) {
 	for &c in impulses.initial.facts.combatants {c.health = 1e10; c.armor = 1e10; c.reflex = 0}
 	for &spell in impulses.initial.facts.spells {spell = {spell = .Meteor, x = 140, remaining = 0.185}}
 	pushed, pushed_ticks, pushed_ok := run(&impulses)
-	testing.expect(t, pushed_ok && pushed_ticks == 1 && pushed.bodies[1].vx == 13440,
-		"Simultaneous impulses must commit even when velocity exceeds the world-coordinate bound")
+	testing.expect(t, pushed_ok && pushed_ticks == 1 && pushed.knockbacks[1][0].x == 5376,
+		"Simultaneous knockback distances must commit without an arbitrary world bound")
 	impulses = example()
 	impulses.steps[0] = {ticks = 1}
-	impulses.initial.facts.bodies[0].vx = max(f64)
+	impulses.initial.facts.knockbacks[0][0] = {x = max(f64)}
 	pushed, pushed_ticks, pushed_ok = run(&impulses)
-	testing.expect(t, pushed_ok && pushed_ticks == 1 && pushed.bodies[0].vx < max(f64),
-		"Drag must preserve finite velocities without an overflowing intermediate")
+	testing.expect(t, pushed_ok && pushed_ticks == 1 && pushed.bodies[0].x > 1e300 && pushed.bodies[0].x < max(f64),
+		"A large finite knockback advances without an overflowing intermediate")
 
 	// Splitting a replay at a step boundary must also preserve in-flight spells and cooldowns.
 	replay.steps[0].ticks = 10
@@ -130,6 +139,8 @@ replay_and_common_scaling :: proc(t: ^testing.T) {
 	wrong_bytes, wrong_err := json.marshal(wrong_build, allocator = context.temp_allocator)
 	rejected_build: Replay
 	testing.expect(t, wrong_err == nil && !decode_replay(wrong_bytes, &rejected_build))
+	wrong_bytes, wrong_err = json.marshal(Input_Replay{wrong_build.version, wrong_build.build, wrong_build.steps}, allocator = context.temp_allocator)
+	testing.expect(t, wrong_err == nil && !decode_replay(wrong_bytes, &rejected_build, true))
 	_, _, wrong_ok := run(&wrong_build)
 	testing.expect(t, !wrong_ok, "Other application versions are rejected, including in-memory replays")
 

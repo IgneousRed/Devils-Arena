@@ -6,6 +6,7 @@ package functions
 
 import "core:encoding/json"
 import "core:math"
+import "core:fmt"
 import "core:reflect"
 import "core:strings"
 
@@ -26,6 +27,36 @@ MAX_JSON_DEPTH :: 16
 // -------------------------------- Procedures --------------------------------
 
 // ---------------- Public ----------------
+
+// Advance presentation time independently of simulation speed and catch-up Ticks.
+advance_damage_feedback :: proc(feedback: ^views.Damage_Feedback, seconds: f32) {
+	for &label in feedback.labels {label.remaining = max(0, label.remaining - seconds)}
+	for &lava in feedback.lava {if !lava.active {lava.remaining = max(0, lava.remaining - seconds)}}
+}
+
+apply_damage_feedback :: proc(feedback: ^views.Damage_Feedback, damage: views.Damage_Events) {
+	for index in 0..<damage.count {
+		hit := damage.hits[index]
+		feedback.labels[feedback.next_label] = {x = hit.x, y = hit.y, amount = hit.amount,
+			remaining = views.DAMAGE_LABEL_SECONDS, critical = hit.critical}
+		feedback.next_label = (feedback.next_label + 1) % len(feedback.labels)
+	}
+	for active, id in damage.lava_active {
+		lava := &feedback.lava[id]
+		if active {
+			if !lava.active {lava.amount = 0}
+			lava.amount += damage.lava[id]
+			lava.remaining = views.LAVA_LABEL_SECONDS
+		}
+		lava.active = active
+	}
+}
+
+// Avoid displaying zero for real but very small damage; ! means an effective critical.
+damage_text :: proc(amount: f64, critical: bool) -> string {
+	value := fmt.tprintf("%.3g", amount) if amount >= 0.1 else "<0.1"
+	return fmt.tprintf("%s%s", value, "!" if critical else "")
+}
 
 // Returned lines belong to context.allocator and reference data. Drop a torn tail
 // and conservatively withhold an incomplete trace's final Frame: its Storage
@@ -111,8 +142,9 @@ cooldown_rate :: proc(speed, opponent_speed: f64) -> f64 {
 	return speed / opponent_speed if speed < opponent_speed else 1
 }
 
-spell_multiplier :: proc(outcomes: views.Battle_Outcomes, owner: int) -> f64 {
-	critical, dodge := outcomes.critical[owner], outcomes.dodge[1 - owner]
+spell_multiplier :: proc(outcomes: views.Battle_Outcomes, caster, target: int) -> f64 {
+	critical, dodge := outcomes.critical[caster], outcomes.dodge[target]
+	if caster == target {critical, dodge = outcomes.self_critical[caster], outcomes.self_dodge[target]}
 	if dodge && !critical {return 0}
 	return 2 if critical && !dodge else 1
 }
@@ -128,6 +160,19 @@ item_slot :: proc(items: [catalog.ITEM_LIMIT]catalog.Spell, spell: catalog.Spell
 }
 
 // A segment query prevents fast spells tunnelling through the dummy between ticks.
+// First entry along a swept projectile path, used to resolve near targets first.
+segment_entry :: proc(ax, ay, bx, by, x, y, radius: f64) -> (fraction: f64, hit: bool) {
+	if !segment_hits(ax, ay, bx, by, x, y, radius) {return}
+	if segment_hits(ax, ay, ax, ay, x, y, radius) {return 0, true}
+	dx, dy := bx - ax, by - ay
+	length_squared := dx * dx + dy * dy
+	if length_squared == 0 {return}
+	closest := ((x - ax) * dx + (y - ay) * dy) / length_squared
+	px, py := ax + closest * dx - x, ay + closest * dy - y
+	half := math.sqrt(max(0, (radius * radius - px * px - py * py) / length_squared))
+	return clamp(closest - half, 0, 1), true
+}
+
 segment_hits :: proc(ax, ay, bx, by, x, y, radius: f64) -> bool {
 	dx, dy := bx - ax, by - ay
 	length_squared := dx * dx + dy * dy
@@ -147,8 +192,12 @@ direction :: proc(x, y: f64) -> (dx, dy: f64) {
 	return sx / length, sy / length
 }
 
-clamp_target :: proc(x, y: f64) -> (f64, f64) {
-	return clamp(x, -catalog.WORLD_LIMIT, catalog.WORLD_LIMIT), clamp(y, -catalog.WORLD_LIMIT, catalog.WORLD_LIMIT)
+// Cumulative fraction of a quarter-circle's area, normalized to exactly 0..1.
+knockback_fraction :: proc(age: int) -> f64 {
+	if age <= 0 {return 0}
+	if age >= catalog.KNOCKBACK_TICKS {return 1}
+	u := f64(age) / f64(catalog.KNOCKBACK_TICKS)
+	return (2 / math.PI) * (math.asin(u) + u * math.sqrt(1 - u * u))
 }
 
 // Encoded bytes belong to context.temp_allocator until its next reset.
@@ -159,13 +208,25 @@ encode_save :: proc(facts: state.Facts) -> (data: []u8, ok: bool) {
 
 decode_save :: proc(data: []u8) -> (file: state.Save_File, ok: bool) {
 	if decode_json(data, &file) && file.version == state.SAVE_VERSION {return file, true}
+	v5: migrations.Save_V5
+	if decode_json(data, &v5) && v5.version == migrations.V5_VERSION {
+		return {version = state.SAVE_VERSION, facts = migrations.facts_v5_to_v6(v5.facts)}, true
+	}
+	v4: migrations.Save_V4
+	if decode_json(data, &v4) && v4.version == migrations.V4_VERSION {
+		return {version = state.SAVE_VERSION, facts = migrations.facts_v5_to_v6(migrations.facts_v4_to_v5(v4.facts))}, true
+	}
+	v3: migrations.Save_V3
+	if decode_json(data, &v3) && v3.version == migrations.V3_VERSION {
+		return {version = state.SAVE_VERSION, facts = migrations.facts_v5_to_v6(migrations.facts_v4_to_v5(migrations.facts_v3_to_v4(v3.facts)))}, true
+	}
 	previous: migrations.Save_V2
 	if decode_json(data, &previous) && previous.version == migrations.V2_VERSION {
-		return {version = migrations.V3_VERSION, facts = migrations.facts_v2_to_v3(previous.facts)}, true
+		return {version = state.SAVE_VERSION, facts = migrations.facts_v5_to_v6(migrations.facts_v4_to_v5(migrations.facts_v3_to_v4(migrations.facts_v2_to_v3(previous.facts))))}, true
 	}
 	old: migrations.Save_V1
 	if decode_json(data, &old) && old.version == migrations.V1_VERSION {
-		return {version = migrations.V3_VERSION, facts = migrations.facts_v2_to_v3(migrations.facts_v1_to_v2(old.facts))}, true
+		return {version = state.SAVE_VERSION, facts = migrations.facts_v5_to_v6(migrations.facts_v4_to_v5(migrations.facts_v3_to_v4(migrations.facts_v2_to_v3(migrations.facts_v1_to_v2(old.facts)))))}, true
 	}
 	return {}, false
 }
@@ -178,13 +239,25 @@ encode_reload :: proc(data: state.Store) -> (bytes: []u8, ok: bool) {
 
 decode_reload :: proc(bytes: []u8) -> (snapshot: state.Reload_Snapshot, ok: bool) {
 	if decode_json(bytes, &snapshot) && snapshot.version == state.RELOAD_VERSION {return snapshot, true}
+	v5: migrations.Reload_V5
+	if decode_json(bytes, &v5) && v5.version == migrations.V5_VERSION {
+		return {version = state.RELOAD_VERSION, data = migrations.store_v5_to_v6(v5.data)}, true
+	}
+	v4: migrations.Reload_V4
+	if decode_json(bytes, &v4) && v4.version == migrations.V4_VERSION {
+		return {version = state.RELOAD_VERSION, data = migrations.store_v5_to_v6(migrations.store_v4_to_v5(v4.data))}, true
+	}
+	v3: migrations.Reload_V3
+	if decode_json(bytes, &v3) && v3.version == migrations.V3_VERSION {
+		return {version = state.RELOAD_VERSION, data = migrations.store_v5_to_v6(migrations.store_v4_to_v5(migrations.store_v3_to_v4(v3.data)))}, true
+	}
 	previous: migrations.Reload_V2
 	if decode_json(bytes, &previous) && previous.version == migrations.V2_VERSION {
-		return {version = migrations.V3_VERSION, data = migrations.store_v2_to_v3(previous.data)}, true
+		return {version = state.RELOAD_VERSION, data = migrations.store_v5_to_v6(migrations.store_v4_to_v5(migrations.store_v3_to_v4(migrations.store_v2_to_v3(previous.data))))}, true
 	}
 	old: migrations.Reload_V1
 	if decode_json(bytes, &old) && old.version == migrations.V1_VERSION {
-		return {version = migrations.V3_VERSION, data = migrations.store_v2_to_v3(migrations.store_v1_to_v2(old.data))}, true
+		return {version = state.RELOAD_VERSION, data = migrations.store_v5_to_v6(migrations.store_v4_to_v5(migrations.store_v3_to_v4(migrations.store_v2_to_v3(migrations.store_v1_to_v2(old.data)))))}, true
 	}
 	return {}, false
 }

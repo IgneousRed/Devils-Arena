@@ -12,9 +12,9 @@ import "../catalog"
 
 APPLICATION_VERSION :: #config(APPLICATION_VERSION, "unversioned")
 
-SAVE_VERSION :: u32(3)
+SAVE_VERSION :: u32(6)
 
-RELOAD_VERSION :: u32(3)
+RELOAD_VERSION :: u32(6)
 
 MAX_SAVE_BYTES :: 16 * 1024
 
@@ -74,6 +74,7 @@ Facts :: struct {
 	items: [catalog.COMBATANT_COUNT][catalog.ITEM_LIMIT]catalog.Spell,
 	cooldowns: [catalog.COMBATANT_COUNT][catalog.ITEM_LIMIT]f64,
 	bodies: [catalog.COMBATANT_COUNT]Body,
+	knockbacks: [catalog.COMBATANT_COUNT][catalog.KNOCKBACK_TICKS]Knockback,
 	battle: Battle,
 	spells: [catalog.EFFECT_LIMIT]Spell_Effect,
 }
@@ -96,13 +97,19 @@ Session :: struct {
 // A zero battle is an empty pick phase. All live combat data crosses the same commit boundary.
 Battle_Phase :: enum u8 {Picking = 0, Active = 1, Player_Won = 2, Dummy_Won = 3, Draw = 4}
 
-Body :: struct {x, y, vx, vy, starting_health: f64, lava_ticks: u32}
+Body :: struct {x, y, starting_health: f64, lava_ticks: u32}
+
+// Total displacement vectors grouped by age in Ticks. Same-age impulses add
+// exactly; different ages retain independent 0.5-second progress without a pool cap.
+Knockback :: struct {x, y: f64}
 
 Spell_Effect :: struct {
 	spell: catalog.Spell,
-	owner: u8,
-	// vx/vy are projectile velocity, or Lightning's fixed beam displacement.
+	// Caster supplies combat stats, not ownership or permanent collision immunity.
+	caster: u8,
 	x, y, vx, vy, remaining: f64,
+	cast_x, cast_y: f64,
+	contacts: [catalog.COMBATANT_COUNT]bool,
 }
 
 UI :: struct {

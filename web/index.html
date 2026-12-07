@@ -85,6 +85,7 @@ var Module = startupBlocked ? null : (() => {
           try {
             const ratio = window.devicePixelRatio || 1;
             wasmExports.web_frame(Math.max(1, Math.round(canvas.clientWidth * ratio)), Math.max(1, Math.round(canvas.clientHeight * ratio)), ratio, scrollDelta);
+            window.devilRecording.showTools(Boolean(wasmExports.web_recording_menu_open()));
             if (firstFrame) {
               if (window.devilDev && !window.devilDev.started(wasmExports)) return;
               firstFrame = false;

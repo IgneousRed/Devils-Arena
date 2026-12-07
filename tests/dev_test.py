@@ -9,7 +9,7 @@ import threading
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from scripts import dev
 
@@ -65,6 +65,18 @@ class DevelopmentTest(unittest.TestCase):
             origin = f'http://127.0.0.1:{server.server_port}'
             with urlopen(origin + '/__dev/status') as response:
                 self.assertEqual(json.load(response)['version'], self.old)
+            with urlopen(Request(origin + '/__dev/status', method='HEAD')) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers['Content-Type'], 'application/json')
+                self.assertEqual(response.read(), b'')
+            (self.builds / self.old / 'unpublished.txt').write_text('private build diagnostic')
+            with urlopen(Request(origin + '/' + self.old + '/game.wasm', method='HEAD')) as response:
+                self.assertEqual(int(response.headers['Content-Length']), len(b'previous build'))
+                self.assertEqual(response.read(), b'')
+            with self.assertRaises(HTTPError) as error:
+                urlopen(Request(origin + '/' + self.old + '/unpublished.txt', method='HEAD'))
+            error.exception.close()
+            self.assertEqual(error.exception.code, 404)
             for route in ('/', '/' + self.old, '/' + self.old + '/'):
                 with urlopen(origin + route) as response:
                     self.assertEqual(response.geturl(), origin + '/' + self.old + '/')

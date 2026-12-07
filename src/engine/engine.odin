@@ -22,7 +22,7 @@ CONSTRAINT_COUNT :: ITEM_OWNERSHIP + 1
 SPELLS :: BATTLE + 1
 
 @(private = "package")
-BATTLE :: BODIES + catalog.COMBATANT_COUNT
+BATTLE :: KNOCKBACKS + catalog.COMBATANT_COUNT
 
 @(private = "package")
 BODIES :: COOLDOWNS + catalog.COMBATANT_COUNT
@@ -33,7 +33,11 @@ COMBATANT :: 0
 // ---------------- File ----------------
 
 @(private = "file")
-MAX_SPATIAL_VALUE :: f64(10000)
+KNOCKBACKS :: BODIES + catalog.COMBATANT_COUNT
+
+// Effect vector bound, not a limit on world position.
+@(private = "file")
+MAX_SPELL_VECTOR :: f64(10000)
 
 @(private = "file")
 MAX_TIMER_SECONDS :: f64(60)
@@ -126,6 +130,7 @@ commit :: proc(tx: ^Transaction) -> bool {
 		if tx.data.facts.items[id] != live.data.facts.items[id] {changed += {ITEMS + id}}
 		if tx.data.facts.cooldowns[id] != live.data.facts.cooldowns[id] {changed += {COOLDOWNS + id}}
 		if tx.data.facts.bodies[id] != live.data.facts.bodies[id] {changed += {BODIES + id}}
+		if tx.data.facts.knockbacks[id] != live.data.facts.knockbacks[id] {changed += {KNOCKBACKS + id}}
 	}
 	if tx.data.facts.session != live.data.facts.session {changed += {SESSION}}
 	if tx.data.ui != live.data.ui {changed += {UI_ROW}}
@@ -167,19 +172,24 @@ commit :: proc(tx: ^Transaction) -> bool {
 			for value, slot in query.data.facts.cooldowns[id] {
 				if !finite(value) || value < 0 || value > MAX_TIMER_SECONDS || (items[slot] == .None && value != 0) {valid = false; break}
 			}
-		case key < BATTLE:
+		case key < KNOCKBACKS:
 			row := query.data.facts.bodies[key - BODIES]
 			valid = true
 			for value in ([2]f64{row.x, row.y}) {
-				if !finite(value) || abs(value) > MAX_SPATIAL_VALUE {valid = false; break}
+				if !finite(value) {valid = false; break}
 			}
 			// Subscribe to Battle only after all local body checks succeed.
 			if valid {
-				valid = finite(row.vx) && finite(row.vy) && finite(row.starting_health) && row.starting_health >= 0
+				valid = finite(row.starting_health) && row.starting_health >= 0
 				if valid {
 					query.reads += {BATTLE}
 					valid = row.lava_ticks <= query.data.facts.battle.ticks
 				}
+			}
+		case key < BATTLE:
+			valid = true
+			for impulse in query.data.facts.knockbacks[key - KNOCKBACKS] {
+				if !finite(impulse.x) || !finite(impulse.y) {valid = false; break}
 			}
 		case key == BATTLE:
 			row := query.data.facts.battle
@@ -202,12 +212,14 @@ commit :: proc(tx: ^Transaction) -> bool {
 		case key < ROW_COUNT:
 			row := query.data.facts.spells[key - SPELLS]
 			if row.spell == .None {valid = row == state.Spell_Effect{}}
-			else if row.spell <= .Swap && row.owner < catalog.COMBATANT_COUNT {
+			else if row.spell <= .Swap && row.caster < catalog.COMBATANT_COUNT {
 				valid = true
-				for value in ([4]f64{row.x, row.y, row.vx, row.vy}) {
-					if !finite(value) || abs(value) > MAX_SPATIAL_VALUE {valid = false; break}
+				for value in ([4]f64{row.x, row.y, row.cast_x, row.cast_y}) {
+					if !finite(value) {valid = false; break}
 				}
-				if valid {valid = finite(row.remaining) && row.remaining > 0 && row.remaining <= MAX_TIMER_SECONDS}
+				if valid {valid = finite(row.vx) && finite(row.vy) && abs(row.vx) <= MAX_SPELL_VECTOR && abs(row.vy) <= MAX_SPELL_VECTOR}
+				if valid {valid = finite(row.remaining) && row.remaining > 0 && row.remaining <= MAX_TIMER_SECONDS &&
+					((!row.contacts[0] && !row.contacts[1]) || row.spell == .Fireball || row.spell == .Swap)}
 			}
 		case key == ITEM_OWNERSHIP:
 			seen: bit_set[catalog.Spell; u8]

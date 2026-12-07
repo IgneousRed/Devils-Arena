@@ -18,10 +18,158 @@ import "../src/functions"
 import "../src/migrations"
 import "../src/procedures"
 import "../src/state"
+import "../src/views"
 
 // -------------------------------- Procedures --------------------------------
 
 // ---------------- Public ----------------
+
+@(test)
+quarter_circle_knockback_and_unbounded_positions :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	facts := training_battle()
+	facts.knockbacks[0][0] = {x = 100}
+	for tick in 0..<50 {
+		testing.expect(t, procedures.battle_tick(&facts, {}))
+		if tick == 19 {testing.expect(t, facts.bodies[0].x + 170 > 49 && facts.bodies[0].x + 170 < 50)}
+		if tick == 29 {testing.expect(t, facts.bodies[0].x + 170 > 71 && facts.bodies[0].x + 170 < 72)}
+		if tick == 16 {
+			bytes, encoded := functions.encode_reload({facts = facts, ui = {selected = 1, scroll = 42}})
+			restored, decoded := functions.decode_reload(bytes)
+			testing.expect(t, encoded && decoded && restored.data.facts == facts && restored.data.ui.selected == 1)
+			copy := restored.data.facts
+			for _ in 0..<33 {testing.expect(t, procedures.battle_tick(&copy, {}))}
+			testing.expect(t, abs(copy.bodies[0].x + 70) < 1e-10, "Recovery preserves remaining distance and the original finish Tick")
+		}
+	}
+	testing.expect(t, abs(facts.bodies[0].x + 70) < 1e-10, "100 KB contributes exactly 100 units over 50 Ticks")
+	empty: [catalog.KNOCKBACK_TICKS]state.Knockback
+	testing.expect_value(t, facts.knockbacks[0], empty)
+	end := facts.bodies[0]
+	testing.expect(t, procedures.battle_tick(&facts, {}) && facts.bodies[0] == end, "No residual drag after 0.5 seconds")
+	facts = training_battle()
+	facts.knockbacks[0][0] = {x = 100}
+	for _ in 0..<20 {procedures.battle_tick(&facts, {})}
+	facts.knockbacks[0][0] = {x = 50}
+	for _ in 0..<30 {procedures.battle_tick(&facts, {})}
+	testing.expect(t, facts.bodies[0].x + 170 > 135 && facts.bodies[0].x + 170 < 136,
+		"A later hit does not restart the older hit's duration")
+	for _ in 0..<20 {procedures.battle_tick(&facts, {})}
+	testing.expect(t, abs(facts.bodies[0].x + 20) < 1e-10 && facts.knockbacks[0] == empty)
+	facts = training_battle()
+	facts.bodies[0].x, facts.bodies[0].y = 1e6, -1e6
+	facts.spells[0] = {spell = .Fireball, x = 1e6, y = -1e6, vx = 560, remaining = 1, contacts = {true, false}}
+	testing.expect(t, procedures.battle_tick(&facts, {{move_x = 1}, {}}))
+	testing.expect(t, facts.bodies[0].x > 1e6, "Movement remains unbounded outside the safe circle")
+}
+
+@(test)
+neutral_projectiles_and_self_swap :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	for kind in ([2]catalog.Spell{.Fireball, .Swap}) {
+		facts := training_battle()
+		origin := facts.bodies[0]
+		testing.expect(t, procedures.battle_tick(&facts, {{casts = {kind}, aim_x = 170}, {}}))
+		testing.expect(t, facts.spells[0].x == origin.x && facts.spells[0].y == origin.y && facts.spells[0].contacts == ([2]bool{true, false}),
+			"Projectiles start at the caster, ignoring only that initial overlap")
+		for _ in 0..<7 {testing.expect(t, procedures.battle_tick(&facts, {}))}
+		testing.expect(t, !facts.spells[0].contacts[0] && facts.combatants[0].health == 100)
+		// Simulate the caster's teleport into its own projectile after separation.
+		facts.bodies[0].x = facts.spells[0].x + 10
+		if kind == .Swap {
+			facts.combatants[0].mastery, facts.combatants[0].reflex = 0, 100
+			facts.combatants[1].reflex = 100
+		}
+		bytes, encoded := functions.encode_reload({facts = facts})
+		restored, decoded := functions.decode_reload(bytes)
+		testing.expect(t, encoded && decoded && restored.data.facts == facts)
+		testing.expect(t, procedures.battle_tick(&facts, {}) && facts.spells[0].spell == .None)
+		if kind == .Swap {
+			testing.expect(t, facts.bodies[0].x == origin.x && facts.bodies[1].x == 170,
+				"Self Swap always returns to its cast point, even with guaranteed self dodge")
+		} else {testing.expect(t, facts.combatants[0].health == 76 && facts.knockbacks[0][0].x == 104,
+			"A returning Fireball hits its caster using the caster's own stats")}
+		facts = training_battle()
+		facts.bodies[1].x = facts.bodies[0].x + 10
+		testing.expect(t, procedures.battle_tick(&facts, {{casts = {kind}, aim_x = 170}, {}}))
+		testing.expect(t, procedures.battle_tick(&facts, {}) && facts.spells[0].spell == .None,
+			"The opponent can be hit before the projectile separates from the caster")
+		if kind == .Fireball {testing.expect(t, facts.combatants[1].health == 76 && facts.combatants[0].health == 100)}
+	}
+	entry, collides := functions.segment_entry(0, 0, 100, 0, 60, 0, 10)
+	testing.expect(t, collides && abs(entry - 0.5) < 1e-12)
+	facts := training_battle()
+	facts.bodies[0].x, facts.bodies[1].x = -10, 10
+	facts.spells[0] = {spell = .Meteor, remaining = 0.185}
+	damage: views.Damage_Events
+	testing.expect(t, procedures.battle_tick(&facts, {}, &damage))
+	testing.expect(t, facts.combatants[0].health == 52 && facts.combatants[1].health == 52 && damage.count == 2,
+		"A neutral Meteor damages both caster and opponent inside its blast")
+	facts = training_battle()
+	facts.bodies[0].x, facts.bodies[1].x = 10, -10
+	facts.spells[0] = {spell = .Fireball, x = -100, vx = 10000, remaining = 1}
+	testing.expect(t, procedures.battle_tick(&facts, {}))
+	testing.expect(t, facts.combatants[0].health == 100 && facts.combatants[1].health == 76,
+		"A swept projectile hits the nearer character first, not the lower ID")
+	facts = training_battle()
+	facts.bodies[0].x, facts.bodies[1].x = -10, 10
+	for &spell in facts.spells {spell = {spell = .Meteor, remaining = 0.185}}
+	testing.expect(t, procedures.battle_tick(&facts, {}, &damage) && damage.count == 64,
+		"All neutral blasts can report both damage numbers without overflowing feedback")
+	// Self ratios must be defined only when an actual self-damaging hit needs them.
+	facts = training_battle()
+	facts.combatants[0].mastery, facts.combatants[0].reflex = 0, 0
+	facts.combatants[1].mastery, facts.combatants[1].reflex = 100, 100
+	facts.spells[0] = {spell = .Swap, x = -170, cast_x = -300, remaining = 1}
+	testing.expect(t, procedures.battle_tick(&facts, {}) && facts.bodies[0].x == -300,
+		"Self Swap does not require a defined critical/dodge ratio")
+	facts.spells[0] = {spell = .Meteor, x = -300, remaining = 0.185}
+	before := facts
+	testing.expect(t, !procedures.battle_tick(&facts, {}, &damage) && facts == before && damage.count == 0)
+}
+
+@(test)
+v5_neutral_migration_preserves_origin_and_motion :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	old := migrations.Reload_V5{version = 5}
+	for &c in old.data.facts.combatants {c = {health = 100, power = 100, speed = 100, reflex = 100, mastery = 100}}
+	old.data.facts.bodies = {{x = 50, starting_health = 100}, {x = 170, starting_health = 100}}
+	old.data.facts.battle = {phase = .Active, ticks = 20, seed = 7}
+	old.data.facts.knockbacks[0][12] = {x = 17}
+	old.data.facts.spells[0] = {spell = .Swap, owner = 0, x = -170 + 32 + 620 * 0.2, vx = 620, remaining = 1.6, contact = true}
+	bytes, err := json.marshal(old, allocator = context.temp_allocator)
+	current, ok := functions.decode_reload(bytes)
+	testing.expect(t, err == nil && ok && current.version == 6)
+	effect := current.data.facts.spells[0]
+	testing.expect(t, abs(effect.cast_x + 170) < 1e-10 && effect.caster == 0 && effect.contacts[1] && !effect.contacts[0])
+	testing.expect(t, current.data.facts.knockbacks[0][12].x == 17 && current.data.facts.battle.seed == 7)
+	bytes, err = json.marshal(migrations.Save_V5{version = 5, facts = old.data.facts}, allocator = context.temp_allocator)
+	loaded, load_ok := functions.decode_save(bytes)
+	testing.expect(t, err == nil && load_ok && loaded.facts == current.data.facts)
+}
+
+@(test)
+v4_velocity_migration_preserves_remaining_travel :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	old := migrations.Reload_V4{version = 4}
+	for &c in old.data.facts.combatants {c = {health = 100, armor = 100, power = 100, speed = 100, reflex = 100, mastery = 100}}
+	old.data.facts.bodies = {{x = -170, vx = 100, vy = -50, starting_health = 100}, {x = 170, starting_health = 100}}
+	old.data.facts.battle = {phase = .Active, ticks = 10, seed = 7}
+	old.data.facts.spells[0] = {spell = .Fireball, x = 145, vx = 560, remaining = 1, contact = true}
+	old.data.ui = {selected = 1, scroll = 42}
+	bytes, err := json.marshal(old, allocator = context.temp_allocator)
+	current, ok := functions.decode_reload(bytes)
+	testing.expect(t, err == nil && ok && current.version == state.RELOAD_VERSION)
+	testing.expect(t, current.data.facts.bodies[0].x == -170 && current.data.facts.knockbacks[0][0] == state.Knockback{20, -10})
+	testing.expect(t, current.data.facts.spells[0].contacts[1] && current.data.facts.battle.seed == 7 && current.data.ui.scroll == 42)
+	save, save_err := json.marshal(migrations.Save_V4{version = 4, facts = old.data.facts}, allocator = context.temp_allocator)
+	loaded, loaded_ok := functions.decode_save(save)
+	testing.expect(t, save_err == nil && loaded_ok && loaded.facts == current.data.facts)
+	facts := current.data.facts
+	facts.spells = {} // Isolate legacy residual movement from future hits.
+	for _ in 0..<50 {testing.expect(t, procedures.battle_tick(&facts, {}))}
+	testing.expect(t, abs(facts.bodies[0].x + 150) < 1e-10 && abs(facts.bodies[0].y + 10) < 1e-10)
+}
 
 @(test)
 lightning_reaches_opposite_world_corners :: proc(t: ^testing.T) {
@@ -29,8 +177,8 @@ lightning_reaches_opposite_world_corners :: proc(t: ^testing.T) {
 		for side in ([2]f64{-1, 1}) {
 			facts := training_battle()
 			if owner == 1 {facts.items[1], facts.items[0] = facts.items[0], {}}
-			facts.bodies[owner].x, facts.bodies[owner].y = -catalog.WORLD_LIMIT, side * catalog.WORLD_LIMIT
-			facts.bodies[1 - owner].x, facts.bodies[1 - owner].y = catalog.WORLD_LIMIT, -side * catalog.WORLD_LIMIT
+			facts.bodies[owner].x, facts.bodies[owner].y = -catalog.VIEW_RADIUS, side * catalog.VIEW_RADIUS
+			facts.bodies[1 - owner].x, facts.bodies[1 - owner].y = catalog.VIEW_RADIUS, -side * catalog.VIEW_RADIUS
 			control := facts
 			inputs: [catalog.COMBATANT_COUNT]state.Battle_Input
 			inputs[owner] = {casts = {.Lightning}, aim_x = facts.bodies[1 - owner].x, aim_y = facts.bodies[1 - owner].y}
@@ -65,27 +213,27 @@ damage_preserves_small_proportional_losses :: proc(t: ^testing.T) {
 }
 
 @(test)
-cursor_direction_survives_world_bounds :: proc(t: ^testing.T) {
+cursor_direction_and_unbounded_destinations :: proc(t: ^testing.T) {
 	for owner in 0..<catalog.COMBATANT_COUNT {
 		for side in ([2]f64{-1, 1}) {
 			for spell in catalog.Spell.Fireball..=catalog.Spell.Swap {
 				facts := training_battle()
 				if owner == 1 {facts.items[1], facts.items[0] = facts.items[0], {}}
-				facts.bodies[owner].x = side * catalog.WORLD_LIMIT
+				facts.bodies[owner].x = side * catalog.VIEW_RADIUS
 				facts.bodies[1 - owner].x = 0
 				inputs: [catalog.COMBATANT_COUNT]state.Battle_Input
-				inputs[owner] = {casts = {spell}, aim_x = side * (catalog.WORLD_LIMIT + 100)}
+				inputs[owner] = {casts = {spell}, aim_x = side * (catalog.VIEW_RADIUS + 100)}
 				testing.expect(t, procedures.battle_tick(&facts, inputs))
 				switch spell {
 				case .Fireball, .Swap, .Lightning:
 					testing.expect(t, facts.spells[0].vx * side > 0 && facts.spells[0].vy == 0,
 						"An outward cursor must not redirect a spell toward the opponent")
 				case .Meteor:
-					testing.expect(t, facts.spells[0].x == side * catalog.WORLD_LIMIT,
-						"Ground targets remain bounded without invoking the zero-aim fallback")
+					testing.expect(t, facts.spells[0].x == side * (catalog.VIEW_RADIUS + 100),
+						"Ground targets follow the cursor beyond the old boundary")
 				case .Teleport:
-					testing.expect(t, facts.bodies[owner].x == side * catalog.WORLD_LIMIT,
-						"An outward blink at the boundary must not move toward the opponent")
+					testing.expect(t, facts.bodies[owner].x == side * (catalog.VIEW_RADIUS + 100),
+						"An outward blink moves beyond the old square boundary")
 				case .None:
 				}
 			}
@@ -99,8 +247,8 @@ cursor_direction_survives_world_bounds :: proc(t: ^testing.T) {
 		"Clipping a destination must not bend the cursor's direction")
 	beam_x, beam_y := functions.direction(facts.spells[1].vx, facts.spells[1].vy)
 	testing.expect(t, abs(beam_x - 0.6) < 1e-12 && abs(beam_y - 0.8) < 1e-12)
-	testing.expect(t, facts.bodies[0].x == catalog.WORLD_LIMIT && abs(facts.bodies[0].y - 192) < 1e-12,
-		"Teleport follows the cursor for its range before the resulting position is bounded")
+	testing.expect(t, abs(facts.bodies[0].x - 644) < 1e-12 && abs(facts.bodies[0].y - 192) < 1e-12,
+		"Teleport retains its 240-unit range without clamping the destination")
 
 	for magnitude in ([2]f64{max(f64), 1e-300}) {
 		dx, dy := functions.direction(magnitude, -magnitude)
@@ -306,7 +454,7 @@ zero_aim_targets_opponent :: proc(t: ^testing.T) {
 	facts.bodies[0].x, facts.bodies[1].x = 0, 0
 	procedures.battle_tick(&facts, {{casts = {.Fireball}}, {}})
 	procedures.battle_tick(&facts, {})
-	testing.expect(t, facts.combatants[1].health < 100 && facts.bodies[1].vx == 0 && facts.bodies[1].vy == 0,
+	testing.expect(t, facts.combatants[1].health < 100 && facts.knockbacks[1][0] == state.Knockback{},
 		"Overlapping opponents remain the target without inventing a direction")
 }
 
@@ -356,6 +504,149 @@ cooldown_reset_and_held_casts :: proc(t: ^testing.T) {
 }
 
 @(test)
+damage_events_and_continuous_feedback :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	for critical in ([2]bool{false, true}) {for dodge in ([2]bool{false, true}) {
+		facts := training_battle()
+		for &c in facts.combatants {c.armor = 100; c.reflex = 100}
+		found := false
+		for seed in 0..<1000 {
+			facts.battle.seed = u32(seed)
+			outcome, ok := procedures.battle_outcomes(&facts)
+			if ok && outcome.critical[0] == critical && outcome.dodge[1] == dodge {found = true; break}
+		}
+		testing.expect(t, found)
+		facts.spells[0] = {spell = .Fireball, x = 140, vx = 560, remaining = 1}
+		facts.spells[1] = {spell = .Meteor, x = 170, remaining = 0.185}
+		control := facts
+		damage: views.Damage_Events
+		testing.expect(t, procedures.battle_tick(&facts, {{casts = {.Lightning}, aim_x = 170}, {}}, &damage))
+		testing.expect(t, procedures.battle_tick(&control, {{casts = {.Lightning}, aim_x = 170}, {}}))
+		testing.expect(t, facts == control, "Presentation output cannot change combat or RNG")
+		if dodge && !critical {testing.expect(t, damage.count == 0, "Dodged hits produce no damage number")}
+		else {
+			testing.expect(t, damage.count == 3, "Each simultaneous damage source gets its own event")
+			total: f64
+			for hit in damage.hits[:damage.count] {
+				total += hit.amount
+				testing.expect(t, hit.target == 1 && hit.x == 170 && hit.critical == (critical && !dodge))
+			}
+			testing.expect(t, total == 100 - facts.combatants[1].health, "Numbers report HP loss after Armor")
+		}
+	}}
+	feedback: views.Damage_Feedback
+	damage: views.Damage_Events
+	damage.count = 2
+	damage.hits[0] = {target = 1, amount = 12, critical = true}
+	damage.hits[1] = {target = 1, amount = 3}
+	damage.lava_active[0], damage.lava[0] = true, 0.25
+	functions.apply_damage_feedback(&feedback, damage)
+	testing.expect(t, feedback.labels[0].critical && feedback.labels[1].amount == 3 && feedback.next_label == 2)
+	testing.expect(t, functions.damage_text(12, true) == "12!" && functions.damage_text(3, false) == "3")
+	testing.expect_value(t, functions.damage_text(0.001, false), "<0.1")
+	functions.advance_damage_feedback(&feedback, 0.5)
+	damage.count = 0
+	damage.lava[0] = 0.75
+	functions.apply_damage_feedback(&feedback, damage)
+	testing.expect(t, feedback.lava[0].active && feedback.lava[0].amount == 1 && feedback.next_label == 2,
+		"Continuous lava updates one total without spawning more hit labels")
+	damage.lava_active[0] = false
+	functions.apply_damage_feedback(&feedback, damage)
+	functions.advance_damage_feedback(&feedback, 0.5)
+	testing.expect(t, !feedback.lava[0].active && feedback.lava[0].amount == 1 && feedback.lava[0].remaining > 0)
+	damage.lava_active[0], damage.lava[0] = true, 0.1
+	functions.apply_damage_feedback(&feedback, damage)
+	testing.expect(t, feedback.lava[0].amount == 0.1, "A new stretch of exposure starts a new total")
+	facts := training_battle()
+	facts.bodies[0].x = catalog.ARENA_RADIUS + 1
+	before := facts
+	testing.expect(t, procedures.battle_tick(&facts, {}, &damage))
+	testing.expect(t, damage.count == 0 && damage.lava_active[0] && !damage.lava_active[1])
+	testing.expect(t, abs(damage.lava[0] - (before.combatants[0].health - facts.combatants[0].health)) < 1e-12)
+}
+
+@(test)
+dodged_projectiles_retry_only_after_contact_ends :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	for kind in ([2]catalog.Spell{.Fireball, .Swap}) {
+		facts := training_battle()
+		facts.items[0][3] = .None // Let the target own Teleport for the re-entry.
+		facts.items[1][0] = .Teleport
+		facts.combatants[0].mastery = 0
+		facts.combatants[1].reflex = 100 // Guaranteed dodge, no critical.
+		facts.spells[0] = {spell = kind, caster = 0, x = 140, vx = 560, remaining = 1.5}
+		testing.expect(t, procedures.battle_tick(&facts, {}))
+		testing.expect(t, facts.spells[0].spell == kind && facts.spells[0].x > 140 && facts.spells[0].contacts[1],
+			"A dodged projectile keeps flying and remembers the ongoing overlap")
+		testing.expect(t, facts.combatants[1].health == 100 && facts.knockbacks[1][0] == state.Knockback{})
+		bytes, encoded := functions.encode_reload({facts = facts, ui = {selected = 1, scroll = 42}})
+		restored, decoded := functions.decode_reload(bytes)
+		testing.expect(t, encoded && decoded && restored.data.facts == facts && restored.data.ui.selected == 1)
+		save_bytes, saved := functions.encode_save(facts)
+		loaded, load_ok := functions.decode_save(save_bytes)
+		testing.expect(t, saved && load_ok && loaded.facts == facts, "Player saves retain the contact latch too")
+		copy := restored.data.facts
+		// Change the next rolls to guaranteed critical hits. Remaining in the
+		// same overlap must not retry, even after saving/restoring mid-contact.
+		facts.combatants[0].mastery, copy.combatants[0].mastery = 100, 100
+		facts.combatants[1].reflex, copy.combatants[1].reflex = 0, 0
+		for _ in 0..<11 {
+			testing.expect(t, procedures.battle_tick(&facts, {}) && procedures.battle_tick(&copy, {}))
+			testing.expect_value(t, facts, copy)
+			testing.expect(t, facts.combatants[1].health == 100 && facts.bodies[0].x == -170 && facts.bodies[1].x == 170,
+				"Neither a new roll nor save/load retriggers the same collision")
+		}
+		testing.expect(t, facts.spells[0].spell == kind && !facts.spells[0].contacts[1],
+			"Leaving the target's collision volume ends contact")
+		testing.expect(t, procedures.battle_tick(&facts, {{}, {casts = {.Teleport}, aim_x = 300}}))
+		testing.expect_value(t, facts.bodies[1].x, f64(300))
+		for _ in 0..<30 {testing.expect(t, procedures.battle_tick(&facts, {}))}
+		testing.expect(t, facts.spells[0].spell == .None, "The same projectile can hit again after a teleport ahead of its path")
+		if kind == .Fireball {testing.expect(t, facts.combatants[1].health < 100 && facts.bodies[1].x > 170)}
+		else {testing.expect(t, facts.bodies[0].x == 300 && facts.bodies[1].x == -170)}
+
+		facts = training_battle()
+		facts.spells[0] = {spell = kind, x = 145, vx = 560, remaining = 0.005, contacts = {false, true}}
+		testing.expect(t, procedures.battle_tick(&facts, {}) && facts.spells[0].spell == .None,
+			"Suppressed contacts still expire at their normal lifetime")
+		facts = training_battle()
+		facts.spells[0] = {spell = kind, x = 145, vx = 560, remaining = 1, contacts = {false, true}}
+		facts.bodies[1].x = 180 // Teleport has separated it from the previous overlap.
+		testing.expect(t, procedures.battle_tick(&facts, {}) && facts.spells[0].spell == .None,
+			"A separated starting point allows a new swept entry even with a previous contact latch")
+	}
+}
+
+@(test)
+v3_migration_preserves_in_flight_projectiles :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	literal, literal_ok := functions.decode_reload(#load("fixtures/reload-v3.json", []u8))
+	testing.expect(t, literal_ok && literal.version == state.RELOAD_VERSION && literal.data.facts.battle.seed == 19)
+	testing.expect(t, literal.data.facts.spells[0].spell == .Meteor && !literal.data.facts.spells[0].contacts[1])
+	old := migrations.Reload_V3{version = 3}
+	for &c in old.data.facts.combatants {c = {health = 100, armor = 80, power = 75, speed = 90, reflex = 100, mastery = 100}}
+	old.data.facts.items[0][0] = .Fireball
+	old.data.facts.cooldowns[0][0] = 0.7
+	old.data.facts.bodies = {{x = -170, starting_health = 100, lava_ticks = 4}, {x = 170, starting_health = 100}}
+	old.data.facts.battle = {phase = .Active, ticks = 52, seed = 4}
+	old.data.facts.spells[0] = {spell = .Fireball, owner = 0, x = 140, vx = 560, remaining = 1.3}
+	old.data.ui = {selected = 1, scroll = 42}
+	old.data.notice = .Rules_Undefined
+	bytes, err := json.marshal(old, allocator = context.temp_allocator)
+	current, decoded := functions.decode_reload(bytes)
+	testing.expect(t, err == nil && decoded && current.version == state.RELOAD_VERSION)
+	testing.expect(t, current.data.ui.selected == 1 && current.data.ui.scroll == 42 && current.data.notice == .Rules_Undefined)
+	facts := current.data.facts
+	testing.expect(t, facts.battle.seed == 4 && facts.battle.ticks == 52 && facts.bodies[0].lava_ticks == 4)
+	testing.expect(t, facts.cooldowns[0][0] == 0.7 && facts.combatants[0].reflex == 100)
+	testing.expect(t, facts.spells[0].spell == .Fireball && facts.spells[0].caster == 0 && facts.spells[0].x == 140 && !facts.spells[0].contacts[1],
+		"Old surviving projectiles have not consumed a dodge; their first v4 contact is eligible")
+	save, save_err := json.marshal(migrations.Save_V3{version = 3, facts = old.data.facts}, allocator = context.temp_allocator)
+	loaded, loaded_ok := functions.decode_save(save)
+	testing.expect(t, save_err == nil && loaded_ok && loaded.version == state.SAVE_VERSION && loaded.facts == facts)
+}
+
+@(test)
 armor_critical_dodge_and_shared_effects :: proc(t: ^testing.T) {
 	hp, armor := functions.armor_damage({health = 100, armor = 100}, 20)
 	testing.expect(t, hp == 5 && armor == 5)
@@ -383,7 +674,7 @@ armor_critical_dodge_and_shared_effects :: proc(t: ^testing.T) {
 		testing.expect(t, abs(facts.combatants[1].health - (100 - 5.5 * multiplier)) < 1e-12,
 			"Projectile and instant damage share this Tick's roll and starting Armor")
 		testing.expect(t, abs(facts.combatants[1].armor - (100 - 5.5 * multiplier)) < 1e-12)
-		testing.expect_value(t, facts.bodies[1].vx, f64(0) if multiplier == 0 else f64(600))
+		testing.expect_value(t, facts.knockbacks[1][0].x, f64(120) * multiplier)
 		testing.expect_value(t, facts.bodies[0].x, f64(70))
 
 		facts = initial
@@ -391,6 +682,11 @@ armor_critical_dodge_and_shared_effects :: proc(t: ^testing.T) {
 		procedures.battle_tick(&facts, {{casts = {.Teleport}, aim_x = 170}, {}})
 		testing.expect_value(t, facts.bodies[0].x, f64(70) if multiplier == 0 else f64(410))
 		testing.expect_value(t, facts.bodies[1].x, f64(170) if multiplier == 0 else f64(-170))
+
+		facts = initial
+		facts.spells[0] = {spell = .Meteor, x = 140, remaining = 0.185}
+		procedures.battle_tick(&facts, {})
+		testing.expect_value(t, facts.knockbacks[1][0].x, f64(84) * multiplier)
 	}}
 }
 
@@ -433,7 +729,7 @@ shrinking_arena_lava_and_undefined_ratios :: proc(t: ^testing.T) {
 simultaneous_actions_use_starting_values :: proc(t: ^testing.T) {
 	facts := training_battle()
 	// An incoming Swap and the player's Teleport both use (-170, 170) as their starting positions.
-	facts.spells[0] = {spell = .Swap, owner = 1, x = -200, vx = 620, remaining = 1}
+	facts.spells[0] = {spell = .Swap, caster = 1, x = -200, vx = 620, remaining = 1}
 	procedures.battle_tick(&facts, {{casts = {.Teleport}, aim_x = 500}, {}})
 	testing.expect_value(t, facts.bodies[0].x, f64(-170 + 340 + 240))
 	testing.expect_value(t, facts.bodies[1].x, f64(-170))
@@ -445,19 +741,19 @@ simultaneous_actions_use_starting_values :: proc(t: ^testing.T) {
 	facts.combatants[1].health = 10
 	procedures.battle_tick(&facts, {{casts = {.Fireball}, aim_x = 170}, {casts = {.Lightning}, aim_x = -170}})
 	testing.expect_value(t, facts.combatants[0].health, f64(0))
-	testing.expect_value(t, facts.spells[1].owner, u8(1))
+	testing.expect_value(t, facts.spells[1].caster, u8(1))
 	testing.expect(t, facts.spells[0].spell == .Fireball, "A lethal simultaneous attack does not prevent the other cast")
 
 	facts = training_battle()
 	facts.items[0][1] = .None
 	facts.items[1][0] = .Lightning
 	facts.spells[0] = {spell = .Fireball, x = 140, vx = 560, remaining = 1}
-	facts.bodies[1].vx = 100
+	facts.knockbacks[1][0] = {x = 100}
 	procedures.battle_tick(&facts, {{}, {move_x = -1, casts = {.Lightning}, aim_x = -170}})
 	testing.expect_value(t, facts.combatants[0].health, f64(80))
 	testing.expect_value(t, facts.combatants[1].health, f64(76))
-	testing.expect_value(t, facts.bodies[1].vx, f64(95 + 260))
-	testing.expect_value(t, facts.bodies[1].x, f64(170 + (100 - 230) * catalog.TICK_SECONDS))
+	testing.expect_value(t, facts.knockbacks[1][0].x, f64(104))
+	testing.expect_value(t, facts.bodies[1].x, f64(170 + 100 * functions.knockback_fraction(1) - 230 * catalog.TICK_SECONDS))
 
 	facts = training_battle()
 	facts.spells[0] = {spell = .Fireball, x = 140, vx = 560, remaining = 1}
@@ -468,7 +764,7 @@ simultaneous_actions_use_starting_values :: proc(t: ^testing.T) {
 	procedures.battle_tick(&reverse, {})
 	testing.expect_value(t, facts.combatants, reverse.combatants)
 	testing.expect_value(t, facts.bodies, reverse.bodies)
-	testing.expect_value(t, facts.bodies[1].vx, f64(260 + 420))
+	testing.expect_value(t, facts.knockbacks[1][0].x, f64(104 + 168))
 
 	facts = training_battle()
 	facts.items[0][1] = .None
@@ -501,7 +797,7 @@ spells_movement_and_damage :: proc(t: ^testing.T) {
 	facts = starting
 	procedures.battle_tick(&facts, {{casts = {.Fireball}, aim_x = 170}, {}})
 	for _ in 0..<70 {procedures.battle_tick(&facts, {{}, {}})}
-	testing.expect(t, facts.combatants[1].health < 100 && facts.bodies[1].vx > 0, "Fireball damages and pushes")
+	testing.expect(t, facts.combatants[1].health < 100 && facts.bodies[1].x > 170, "Fireball damages and pushes")
 	testing.expect(t, facts.cooldowns[0][0] > 0)
 	before := facts.spells
 	procedures.battle_tick(&facts, {{casts = {.Fireball}, aim_x = 170}, {}})
@@ -513,7 +809,7 @@ spells_movement_and_damage :: proc(t: ^testing.T) {
 
 	facts = starting
 	procedures.battle_tick(&facts, {{casts = {.Lightning}, aim_x = 170}, {}})
-	testing.expect(t, facts.combatants[1].health == 80 && facts.bodies[1].vx > 0)
+	testing.expect(t, facts.combatants[1].health == 80 && facts.knockbacks[1][0].x > 0)
 	facts = starting
 	procedures.battle_tick(&facts, {{casts = {.Lightning}, aim_x = -500, aim_y = 100}, {}})
 	testing.expect(t, facts.combatants[1].health == f64(100), "Missed lightning does no damage")
@@ -606,7 +902,7 @@ v1_migration_preserves_facts_and_ui :: proc(t: ^testing.T) {
 	bytes, err := json.marshal(old, allocator = context.temp_allocator)
 	testing.expect(t, err == nil)
 	migrated, ok := functions.decode_reload(bytes)
-	testing.expect(t, ok && migrated.version == 3)
+	testing.expect(t, ok && migrated.version == state.RELOAD_VERSION)
 	testing.expect_value(t, migrated.data.facts.combatants[1].health, f64(42.75))
 	testing.expect_value(t, migrated.data.facts.activity[0].dodges, u32(9))
 	testing.expect_value(t, migrated.data.facts.session.kills, u32(12))
@@ -634,10 +930,11 @@ v2_migration_preserves_active_battle :: proc(t: ^testing.T) {
 	old.data.notice = .Saved
 	bytes, err := json.marshal(old, allocator = context.temp_allocator)
 	restored, ok := functions.decode_reload(bytes)
-	testing.expect(t, err == nil && ok && restored.version == 3)
+	testing.expect(t, err == nil && ok && restored.version == state.RELOAD_VERSION)
 	facts := restored.data.facts
 	testing.expect(t, facts.combatants[0] == state.Combatant{health = 100, armor = 15, power = 8, speed = 7, reflex = 100, mastery = 100})
-	testing.expect(t, facts.bodies[0] == state.Body{x = -123, y = 24, vx = 4, starting_health = 200})
+	testing.expect(t, facts.bodies[0] == state.Body{x = -123, y = 24, starting_health = 200})
+	testing.expect_value(t, facts.knockbacks[0][0].x, f64(0.8))
 	expected_items: [catalog.COMBATANT_COUNT][catalog.ITEM_LIMIT]catalog.Spell
 	expected_items[0][0] = .Meteor
 	testing.expect(t, facts.items == expected_items && facts.cooldowns == old.data.facts.cooldowns)
@@ -691,8 +988,8 @@ save_reload_and_reducer_boundaries :: proc(t: ^testing.T) {
 	testing.expect(t, next.data.ui == state.UI{}, "Player saves do not contain development UI state")
 
 	for replacement in ([7][2]string{
-		{"\"version\":3", "\"version\":99"},
-		{"\"version\":3", "\"version\":18446744073709551617"},
+		{"\"version\":6", "\"version\":99"},
+		{"\"version\":6", "\"version\":18446744073709551617"},
 		{"4294967295", "4294967296"},
 		{"4294967295", "18446744073709551616"},
 		{"4294967295", "-1"},
@@ -751,6 +1048,20 @@ save_reload_and_reducer_boundaries :: proc(t: ^testing.T) {
 	battle.data.facts.battle.ticks = 1
 	testing.expect(t, !engine.commit(&battle), "Lava exposure cannot exceed elapsed Battle Ticks, even when only the clock changes")
 	testing.expect(t, effects.execute({kind = .Pick_Items}), "Returning to the picker clears Battle exposure")
+
+	// Keep every live-engine mutation in this test: the store has one writer,
+	// whereas pure simulation/migration tests may run on other test workers.
+	spatial := engine.begin()
+	spatial.data = {facts = training_battle()}
+	spatial.data.facts.bodies[0].x, spatial.data.facts.bodies[0].y = 1e6, -1e6
+	spatial.data.facts.spells[0] = {spell = .Fireball, x = 1e6, y = -1e6, vx = 560, remaining = 1, contacts = {true, false}}
+	testing.expect(t, engine.commit(&spatial), "Finite positions and spells can be far beyond former bounds")
+	spatial.data.facts.knockbacks[0][12].x = math.INF_F64
+	testing.expect(t, !engine.commit(&spatial), "Non-finite knockback still fails atomic validation")
+	testing.expect(t, effects.restore(#load("fixtures/reload-v3.json", []u8)), "Migrated state passes normal atomic validation")
+	spatial = engine.begin()
+	spatial.data.facts.spells[0].contacts[1] = true // The literal fixture contains a Meteor.
+	testing.expect(t, !engine.commit(&spatial), "Only projectiles may retain contact suppression")
 }
 
 // ---------------- File ----------------

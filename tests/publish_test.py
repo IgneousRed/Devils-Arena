@@ -7,6 +7,30 @@ from scripts.publish import publish
 
 
 class PublishTest(unittest.TestCase):
+    def test_invalid_stage_retains_working_output(self):
+        with tempfile.TemporaryDirectory(dir='.work') as temporary:
+            root = Path(temporary)
+            stage, output = root / 'stage', root / 'output'
+            output.mkdir()
+            (output / 'game.wasm').write_text('working')
+            stage.write_text('not a build directory')
+            with self.assertRaises(ValueError):
+                publish(stage, output)
+            self.assertEqual((output / 'game.wasm').read_text(), 'working')
+            self.assertEqual(stage.read_text(), 'not a build directory')
+
+    def test_dangling_output_symlink_is_not_replaced(self):
+        with tempfile.TemporaryDirectory(dir='.work') as temporary:
+            root = Path(temporary)
+            stage, output = root / 'stage', root / 'output'
+            stage.mkdir()
+            (stage / 'game.wasm').write_text('pending')
+            output.symlink_to(root / 'missing', target_is_directory=True)
+            with self.assertRaises(ValueError):
+                publish(stage, output)
+            self.assertTrue(output.is_symlink())
+            self.assertEqual((stage / 'game.wasm').read_text(), 'pending')
+
     def test_complete_directory_exchange_and_first_publication(self):
         with tempfile.TemporaryDirectory(dir='.work') as temporary:
             root = Path(temporary)
