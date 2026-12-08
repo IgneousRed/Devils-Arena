@@ -6,7 +6,7 @@
     "collections": [
         {
             "name": "odin_ui",
-            "path": ".vendor/odin_ui"
+            "path": ".local/vendor/odin_ui"
         }
     ]
 }

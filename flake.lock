@@ -5,17 +5,17 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1795962033,
-        "narHash": "sha256-QCNTGTawRlW1PgkfD/JXIHnm2dymAmchoT0F2iaKtew=",
+        "lastModified": 1796693898,
+        "narHash": "sha256-+z2BnB2jRPwU4bwk2SBV+zk8MqAa9SlCQ0KSvT/JuRU=",
         "owner": "IgneousRed",
         "repo": "nix-deps",
-        "rev": "9c5fa45ce0e713b14e0b8bcde6bec9c666f67478",
+        "rev": "edc0d5056a495abe2a5600940b1be4be203a5431",
         "type": "github"
       },
       "original": {
         "owner": "IgneousRed",
         "repo": "nix-deps",
-        "rev": "9c5fa45ce0e713b14e0b8bcde6bec9c666f67478",
+        "rev": "edc0d5056a495abe2a5600940b1be4be203a5431",
         "type": "github"
       }
     },
@@ -35,13 +35,67 @@
         "type": "github"
       }
     },
+    "odin-fuzz": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796694250,
+        "narHash": "sha256-8f78ME9fy8gLd98Rym55Se1DjmYLMLdzHZyZo9ieXJI=",
+        "owner": "IgneousRed",
+        "repo": "odin-fuzz",
+        "rev": "c76c31cda00c32c5bc3a5b39a79408be718c163f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "IgneousRed",
+        "repo": "odin-fuzz",
+        "rev": "c76c31cda00c32c5bc3a5b39a79408be718c163f",
+        "type": "github"
+      }
+    },
+    "odin-lint": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796696105,
+        "narHash": "sha256-rN/H1m7BWOCQxZiLbr1VFMU1bYA6zHVqDF2b0Mv69Ks=",
+        "owner": "IgneousRed",
+        "repo": "odin-lint",
+        "rev": "7869b3670bb2209c8525852f7941e5f9dd4422cd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "IgneousRed",
+        "repo": "odin-lint",
+        "rev": "7869b3670bb2209c8525852f7941e5f9dd4422cd",
+        "type": "github"
+      }
+    },
+    "odin-ui": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796697517,
+        "narHash": "sha256-rvBZOO1ogWApxYF9NrYydNS8JuVDi0FhThm7Gh7CQh0=",
+        "owner": "IgneousRed",
+        "repo": "odin-ui",
+        "rev": "675efdc870e494af9719567e758088f7aa615bf5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "IgneousRed",
+        "repo": "odin-ui",
+        "rev": "675efdc870e494af9719567e758088f7aa615bf5",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "nix-deps": "nix-deps",
         "nixpkgs": [
           "nix-deps",
           "nixpkgs"
-        ]
+        ],
+        "odin-fuzz": "odin-fuzz",
+        "odin-lint": "odin-lint",
+        "odin-ui": "odin-ui"
       }
     }
   },

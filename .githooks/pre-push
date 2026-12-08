@@ -5,4 +5,4 @@ case "${2:-}" in
     *) echo 'Public push destination is not approved.' >&2; exit 1 ;;
 esac
 cd "$(git rev-parse --show-toplevel)"
-exec ./scripts/dev python3 scripts/check-publication.py --push
+exec ./tool/dev python3 tool/check-outgoing.py

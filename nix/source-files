@@ -1,2 +1,2 @@
-# Application code is compiled after environment entry; only dependency metadata
-# is needed to realize the immutable tool environment.
+# Metadata required for the immutable environment; application code stays outside evaluation.
+odin-lint.lock.json

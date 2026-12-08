@@ -55,11 +55,11 @@ cooldown-rate function is shared with combat. Battle headers show both players'
 HP, Armor, and cumulative lava time directly from committed facts. Layout trees,
 formatted text, mouse input, and command values are frame-local. An 8 MiB browser
 scratch arena is cleared at each frame/export boundary. No tree or arena pointer
-is retained in state. The font is embedded from `assets/AtkinsonHyperlegibleNext-SemiBold.ttf`; its GPU handles
+is retained in state. The font is embedded from `asset/AtkinsonHyperlegibleNext-SemiBold.ttf`; its GPU handles
 are reconstructed at startup. The browser supplies logical dimensions and device
 pixel ratio, and drawing and clipping use the same conversion.
 
-The vendored Odin UI package owns layout, hit testing, clipping, and drawing.
+The locked Odin UI package owns layout, hit testing, clipping, and drawing.
 The application reuses its hit testing and clipping
 rather than implementing a second geometry system.
 
@@ -265,7 +265,7 @@ Repeated restoration of the same original reuses its archive. Archive failure re
 startup while retaining the active recovery key. Player-save loading does not
 rewrite storage. Incompatible snapshots remain rejected without resetting progress.
 
-`scripts/run.sh` starts the debug server. It caches hashes by file identity during
+`script/run.sh` starts the debug server. It caches hashes by file identity during
 polling, watches the application inputs including the root license, debounces changes,
 rehashes all inputs before publication,
 builds into a new immutable version directory, and publishes only complete builds
@@ -307,7 +307,7 @@ while browser animation frames continue, demonstrating why animation frames alon
 cannot acknowledge input. The historical failed WebKit log does not establish its
 exact low-level scheduling path; the new checks directly observe sampling and results.
 
-Public scripts enter the locked Nix environment through `scripts/dev`. The
+Public scripts enter the locked Nix environment through `tool/dev`. The
 launcher stages only flake definitions and explicitly allowed metadata, so Git
 checkouts and source archives work without capturing results or caches. Nix owns
 the compiler, matching native Raylib, WebAssembly archive, SDK and runtime. The
@@ -316,26 +316,26 @@ upstream cache is prepared and frozen inside its Nix derivation; missing variant
 fail instead of creating a project cache. Fixtures stay inside `.work/`.
 
 Odin UI is an unmodified locked source package, copied atomically to the ignored
-ordinary-file view `.vendor/odin_ui/`. Application imports retain collection
+ordinary-file view `.local/vendor/odin_ui/`. Application imports retain collection
 `odin_ui`. Native and browser libraries remain distinct, with matching Odin
 bindings; licenses remain in web output.
 
 Generated outputs go in `.work/build/`. Launching always selects an unoptimized debug
-build with symbols; `scripts/build.sh` without arguments explicitly builds the
+build with symbols; `tool/build.sh` without arguments explicitly builds the
 optimized web target. Atomic directory publication on macOS/Linux retains the
 previous complete output on compilation/publication failure. Development version
 directories remain immutable and keep older working builds for recovery.
 
-`scripts/check.sh` runs Odin vet checks, transaction/codec/combat and headless tests, debug
+`tool/check.sh` runs Odin vet checks, transaction/codec/combat and headless tests, debug
 publication and HTTP tests, shell/JavaScript syntax checks, dependency-free Node
 recovery tests, and native/debug/release builds. It finishes with
-`scripts/lint.sh`, which requires successful native, browser development/release,
+`tool/lint.sh`, which requires successful native, browser development/release,
 headless and schema compiler checks and Odin tests before invoking the
 Nix-owned pinned Odin analyzer. All shared rules run on `src/`,
-`apps/headless/`, `scripts/schema/` and `tests/`; there is no consumer analyzer
+`app/headless/`, `tool/schema/` and `test/`; there is no consumer analyzer
 bootstrap or parallel dependency cache.
 Setup/analysis errors and lint findings fail verification.
-Shared linter v0.7.8 supports the direct data, pure validation and migration
+Shared linter v0.8.0 supports the direct data, pure validation and migration
 dependencies in the package map above. Retain that map and report any policy
 conflicts without suppressing shared rules.
 See [the linter workflow](README.md#shared-odin-linter) for the exact pin,
@@ -349,13 +349,13 @@ snapshot recovery. They neither inspect nor disturb other project processes.
 Test web builds stay in `.work/` and do not replace `.work/build/web/`. Engine test
 declarations use Odin's test-only file directive and are excluded from application
 builds.
-`scripts/browser.sh` uses the exact Nix-owned Playwright package and native
+`script/browser.sh` uses the exact Nix-owned Playwright package and native
 Chromium/WebKit bundles, with no npm install or browser-download fallback. The
 current browser bundle is native Apple Silicon macOS 26; standard Linux web
 build/check targets remain separate from this runtime coverage.
 
-`scripts/headless.sh` builds the `apps/headless/` windowless replay application
-in `.work/build/headless`. `scripts/fuzz.sh` uses the same application with ASan and
+`tool/headless.sh` builds the `app/headless/` windowless replay application
+in `.work/build/headless`. `tool/fuzz.sh` uses the same application with ASan and
 LLVM coverage, a compact build-matched control seed, and a recorded `--seed`
 override. The explicit `--inputs` mode decodes `version`, `build` and `steps`,
 then supplies the existing example battle's initial facts before using the same
@@ -363,7 +363,7 @@ simulation/commit path. This avoids serializing growing persistence arrays into
 4 KiB fuzz inputs; ordinary full-state replay and persistence decoding remain
 unchanged. Initial saved-state mutation is not covered by this compact campaign.
 Private source copies and build-specific corpora keep fuzzing separate
-from active development sessions. `scripts/commit-check.sh` adds this fuzz gate
+from active development sessions. `tool/commit-check.sh` adds this fuzz gate
 after dependency-update checks and the existing local gates. Its stage-one adapter
 reads only `summary.json`; actual finding triage belongs to Gemini 4 Neon. New retained
 unresolved runs retain their exact Nix environment and opaque evidence under
@@ -387,9 +387,9 @@ Only the final repetition is captured. Default output omits the trace field and
 allocates no snapshot array; game state and save/reload schemas are unchanged.
 
 The [shared UI dependency guide](README.md#shared-ui-dependency) covers collection
-registration and release updates. The [vendor manifest](vendor/MANIFEST.md) records
+registration and release updates. The [dependency provenance](doc/dependencies.md) records
 its source, version, archive checksum, and license. Application-specific UI stays
-outside the unchanged vendored source.
+outside the unmodified dependency source.
 
 ## Representation decisions
 

@@ -10,14 +10,7 @@
 *.png binary
 *.ttf binary
 
-# Source exports never include reserved project storage.
+# Reserved storage never enters source exports.
 .private export-ignore
 .local export-ignore
 .work export-ignore
-binaries export-ignore
-.tmp export-ignore
-.deps export-ignore
-.vendor export-ignore
-
-AGENTS.md export-ignore
-**/AGENTS.md export-ignore

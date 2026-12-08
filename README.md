@@ -63,7 +63,7 @@ Power scaling and the zero-denominator rules remain deferred.
 Run the debug web application from the project root:
 
 ```sh
-./scripts/run.sh
+./script/run.sh
 ```
 
 Open the printed URL (normally `http://localhost:8001`). The server watches source
@@ -77,18 +77,18 @@ The public scripts enter the exact environment from `flake.nix`/`flake.lock` and
 listed source/metadata inputs enter Nix evaluation; generated results and caches
 stay outside it. Missing Nix produces a prerequisite error, never another installer.
 
-Run `./scripts/dev` to enter the locked development shell, or `./scripts/dev COMMAND` to run one command.
+Run `./tool/dev` to enter the locked development shell, or `./tool/dev COMMAND` to run one command.
 
 The two launcher files are vendored from `nix-deps` (logical source name `nix-project-dev`); their source revision
 and hashes are recorded in `nix-project-dev.lock.json`. Normal offline tests check
 their bytes and executable modes. Activation does not read this maintainer lock
 or require the owner repository. Prepare updates with the owner's
-`scripts/sync update PROJECT --revision FULL_COMMIT --output NEW_REVIEW_WORKTREE`,
+`tool/sync update PROJECT --revision FULL_COMMIT --output NEW_REVIEW_WORKTREE`,
 then review and integrate through this project's checks. Common launcher behavior
 is tested by the owner; capture-root and stronger privacy contracts stay here.
 
-The shared package catalog and native toolchain come from `nix-deps` 0.1.1
-(`9c5fa45ce0e713b14e0b8bcde6bec9c666f67478`); `nixpkgs` follows its exact pin.
+The shared package catalog and native toolchain come from `nix-deps` 0.2.0
+(`edc0d5056a495abe2a5600940b1be4be203a5431`); `nixpkgs` follows its exact pin.
 The compiler remains Odin `dev-2026-11a` (`9a6991685`/`9a69916`), with matching LLVM
 and Raylib 6.2. Apple Silicon macOS uses the verified LLVM 23.1.6 bundle in
 the locked `nix-deps` input and Python 3.15.2 rebuilt with that compiler. Linux retains the
@@ -103,7 +103,7 @@ bundle requires macOS 26. macOS SDK/Xcode Command Line Tools remain system prere
 Prepare the locked web artifacts and generated Odin UI view with:
 
 ```sh
-./scripts/setup-web.sh
+./tool/setup-web.sh
 ```
 
 No existing cache, sibling checkout or personal skill is required. Nix shares
@@ -111,35 +111,35 @@ identical dependencies across projects. The SDK's upstream cache is prepared and
 frozen in its Nix derivation; missing variants fail explicitly and must be added
 to that canonical recipe. Runtime cache overrides are not used. Source assets
 remain in the repository. Odin UI is copied atomically from its locked package to
-ignored `.vendor/odin_ui/`, preserving the `odin_ui` collection and licenses.
+ignored `.local/vendor/odin_ui/`, preserving the `odin_ui` collection and licenses.
 
 Build deployable web files explicitly:
 
 ```sh
-./scripts/build.sh
+./tool/build.sh
 ```
 
 Upload the contents of `.work/build/web/` to a static web host that serves `.wasm`
 as `application/wasm`. No backend is required for the deployed game. Player saves
 use this browser origin's `localStorage`; development recovery uses separate,
 per-tab `sessionStorage`. The release build omits development inspection and
-recovery exports. `./scripts/build.sh debug` creates a standalone debug build;
-`./scripts/build.sh native` builds the optional desktop application.
+recovery exports. `./tool/build.sh debug` creates a standalone debug build;
+`./tool/build.sh native` builds the optional desktop application.
 
 Run checks:
 
 ```sh
-./scripts/check.sh
-./scripts/check.sh browser
+./tool/check.sh
+./tool/check.sh browser
 ```
 
 The first command checks Odin code and shared lint policies, transaction/codec
 and combat invariants, headless replays, atomic web publication, development recovery, shell/JavaScript
 syntax, and native/debug/release builds. The second adds
 Chromium and WebKit coverage for browser input, HiDPI, scrolling, saves, source
-reload, and recovery. `scripts/browser.sh` uses the exact Nix-owned Playwright
+reload, and recovery. `script/browser.sh` uses the exact Nix-owned Playwright
 module and native Chromium/WebKit bundles; it does not run npm or download browsers.
-For a focused run, use `./scripts/browser.sh tests/browser.mjs --engine=webkit`
+For a focused run, use `./script/browser.sh test/browser.mjs --engine=webkit`
 (or `--engine=chromium`); the default browser check retains both engines and the
 release checks always run. Fixtures and screenshots stay in `.work/browser-*/` and use an isolated local server.
 Test web builds stay in `.work/` and leave the deployable `.work/build/web/` output unchanged.
@@ -153,28 +153,28 @@ setting, the fuzz driver retains upstream's two-thread default. For one-thread
 finishing, including any initial Nix package realization:
 
 ```sh
-NIX_CONFIG='cores = 1' ODIN_THREAD_COUNT=1 ./scripts/commit-check.sh browser
+NIX_CONFIG='cores = 1' ODIN_THREAD_COUNT=1 ./tool/commit-check.sh browser
 ```
 
 Before committing, run the applicable checks above and the fuzz check:
 
 ```sh
-./scripts/fuzz.sh
+./tool/fuzz.sh
 ```
 
-`./scripts/commit-check.sh` checks upstream dependency availability, runs the full
+`./tool/commit-check.sh` checks upstream dependency availability, runs the full
 local checks, then fuzzes; append `browser` for both headless browser engines.
-`./scripts/check-deps` reports updates without changing locks; failed network or
+`./tool/check-deps` reports updates without changing locks; failed network or
 unsupported checks fail rather than report that dependencies are current.
 
-Fuzzing uses the Nix-owned `odin-fuzz` 0.6.0 package at published commit
-`33fa44ac484609ca5ae831fbc05a74c5e99ead35` with the canonical patch-free Nix
-package recipe. Source identity is in `nix/odin-fuzz-source.nix`; the package
+Fuzzing uses the Nix-owned `odin-fuzz` 0.7.0 package at published commit
+`c76c31cda00c32c5bc3a5b39a79408be718c163f` with the canonical patch-free Nix
+package recipe. Source identity is in the `odin-fuzz` input in `flake.lock`; the package
 owns the immutable scanner and matching LLVM/ASan tools. The consumer does not
 fetch or build another tool copy. Apple Silicon macOS, `/usr/bin/sandbox-exec`,
 and the platform's SDK tools are required. Unsupported hosts fail instead of skip.
 The packaged fuzzer uses the shared LLVM 23 compiler/scanner boundary. It remains
-lazy and separate from the ordinary development environment: `scripts/fuzz.sh` enters `scripts/dev --profile fuzz`.
+lazy and separate from the ordinary development environment: `tool/fuzz.sh` enters `tool/dev --profile fuzz`.
 Normal build/check/run commands do not realize or retain that profile.
 Its locked `FUZZ_ODIN` selection
 is separate from the application's compiler; changing the application backend
@@ -184,10 +184,10 @@ selecting its tool, scanner and compiler. Ambient `PATH`, `ODIN_FUZZ*` overrides
 and inherited environment markers cannot select substitutes; unavailable locked
 dependencies stop the check before any fuzz command runs.
 When consulting upstream, read only its
-[GUIDE.md](https://github.com/IgneousRed/odin-fuzz/blob/33fa44ac484609ca5ae831fbc05a74c5e99ead35/GUIDE.md),
+[GUIDE.md](https://github.com/IgneousRed/odin-fuzz/blob/c76c31cda00c32c5bc3a5b39a79408be718c163f/GUIDE.md),
 never implementation source.
 
-`odin-fuzz.json` selects the windowless combat application in `apps/headless/`.
+`odin-fuzz.json` selects the windowless combat application in `app/headless/`.
 The wrapper copies the current project into private scratch, supplies its exact
 build identity, and generates a valid replay below 4 KiB through `--example`. Seed
 overrides enter through the application's `--seed` option. This exercises real
@@ -196,7 +196,7 @@ rendering, browser integration and player-storage/recovery I/O are outside this
 fuzz target; retain their existing verification.
 
 The default exploration budget is 30 seconds, excluding builds and confirmation;
-use `./scripts/fuzz.sh --budget 120 --seed 2` for a longer search. Necessary
+use `./tool/fuzz.sh --budget 120 --seed 2` for a longer search. Necessary
 unresolved evidence is retained under `.local/fuzz/triage/`; reusable
 corpus cases are stored under `.local/fuzz/corpus/`, separated by build
 identity because replay inputs require the matching build. The command requires
@@ -211,18 +211,18 @@ and the latest safe summary/setup record in `.local/fuzz/`. Findings-free
 exploration is bounded evidence, not a proof of correctness.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for data ownership, package boundaries, and
-the transaction and recovery contracts. [Implemented gameplay](docs/gameplay.md) documents the
+the transaction and recovery contracts. [Implemented gameplay](doc/gameplay.md) documents the
 practice rules without depending on private records. Intended design, open
 questions, work records, experiments and historical notes are maintained in a
-separate optional private repository; they are not required to build or use the game.
+separate private companion; they are not required to build or use the game.
 
 ## Project storage
 
 Generated native/web outputs use `.work/build/`, and package staging uses
-`.work/package/`. Persistent reproducible dependency views use `.vendor/odin_ui/`,
+`.work/package/`. Persistent reproducible dependency views use `.local/vendor/odin_ui/`,
 verified against the immutable Nix payload. Recipes, pins, checksums, licenses and
 reference fixtures remain public; builds never modify pristine dependency sources.
-`.vendor/` is ignored and excluded from both public and private uploads. `.work/` is disposable:
+`.local/vendor/` is ignored and excluded from both public and private uploads. `.work/` is disposable:
 completed tasks must not leave crucial information there.
 
 Native saves use `.local/data/save.json`; an existing `binaries/save.json` remains
@@ -234,7 +234,7 @@ the only playback build if it cannot be reproduced. Browser localStorage and
 sessionStorage keys, default localhost origin, schema and reload recovery are
 unchanged; do not clear them when cleaning generated files.
 
-`.private/` is an independent optional private Git checkout for deliberately
+`.private/` is an independent private Git checkout for deliberately
 approved records. `.local/` contains necessary machine-only data and a concise
 purpose/removal index; never upload it, even privately. Neither is a public build
 input. Both, and `.work/`, are excluded from public Git/source exports/packages.
@@ -257,7 +257,7 @@ same build and compare its final facts, UI and notice with the recording. Playba
 uses the recorded timing and storage results without reading or writing player
 storage. Closing the replay returns to the unchanged live session.
 Recordings from another build are rejected; there is no replay migration.
-`scripts/odin-ui.sh` stamps the sources, compiler, platform, behavior-changing build
+`tool/odin-ui.sh` stamps the sources, compiler, platform, behavior-changing build
 flags and linked web raylib archive into the build identity. Keep the original
 build to replay its recordings. Player-save and development-recovery migrations
 remain supported separately.
@@ -280,10 +280,10 @@ Run combat without a window:
 
 ```sh
 mkdir -p .work
-./scripts/headless.sh --example > .work/replay.json
-./scripts/headless.sh .work/replay.json > .work/result.json
-./scripts/headless.sh .work/replay.json --scale 7 --repeat 100 > .work/scaled-result.json
-./scripts/headless.sh .work/replay.json --trace-every 10 > .work/traced-result.json
+./tool/headless.sh --example > .work/replay.json
+./tool/headless.sh .work/replay.json > .work/result.json
+./tool/headless.sh .work/replay.json --scale 7 --repeat 100 > .work/scaled-result.json
+./tool/headless.sh .work/replay.json --trace-every 10 > .work/traced-result.json
 ```
 
 The script builds `.work/build/headless`. Reuse that executable directly when running
@@ -333,7 +333,7 @@ per-effect event log or an NN policy.
 Generate diagrams of the stored game data:
 
 ```sh
-./scripts/build-dbml.sh
+./tool/build-dbml.sh
 ```
 
 Open `.work/build/schema/runtime.dbml` or `.work/build/schema/persistence.dbml` in VS Code
@@ -354,22 +354,22 @@ The project's original source code is licensed under the
 crediting IgneousRed. The web build includes these terms as `LICENSE.txt`.
 
 Third-party code and assets retain their respective licenses. Asset credits and
-license notices are recorded in [assets/README.md](assets/README.md).
+license notices are recorded in [asset/README.md](asset/README.md).
 
 ## Shared UI dependency
 
-The generated `.vendor/odin_ui/` view contains the unmodified locked Odin UI source
+The generated `.local/vendor/odin_ui/` view contains the unmodified locked Odin UI source
 package. Its release ZIP and checksum are defined in `nix/odin-ui.nix`; the
-[vendor manifest](vendor/MANIFEST.md) records provenance and licenses. The selected
-release is 0.2.13 at commit `dedc26bb6653048bdb49877c846bcd782b384a3c`.
-`scripts/odin-ui.sh` registers this ordinary-file view as collection `odin_ui`;
+[dependency provenance](doc/dependencies.md) records provenance and licenses. The selected
+release is 0.2.15 at commit `675efdc870e494af9719567e758088f7aa615bf5`.
+`tool/odin-ui.sh` registers this ordinary-file view as collection `odin_ui`;
 application imports remain `odin_ui:raylib`. Web output retains `ODIN-UI-LICENSE.txt`.
 
 Check newer releases before every commit, but adopt changes explicitly. Update
 the source pin/checksum, prepare the generated view and run the affected browser
 checks. Application-specific UI remains outside the package; reusable fixes
 belong upstream. The application retains the compatibility API; the generated
-[MIGRATING.md](.vendor/odin_ui/MIGRATING.md) describes the two-pass API.
+[MIGRATING.md](.local/vendor/odin_ui/MIGRATING.md) describes the two-pass API.
 
 ## Shared Odin linter
 
@@ -377,7 +377,7 @@ After editing code, run the applicable Odin compiler checks, then the shared
 linter before completing the change:
 
 ```sh
-./scripts/lint.sh
+./tool/lint.sh
 ```
 
 This command first checks the native application, both `js_wasm32` browser
@@ -392,21 +392,21 @@ retain every other check. The pinned compiler incorrectly reports `@(test)`
 procedures as unused even under `odin test`. Only success invokes the packaged analyzer:
 
 ```sh
-./scripts/dev odin-lint \
-  --root . --source-root src --collection odin_ui=.vendor/odin_ui \
-  src apps/headless scripts/schema tests
+./tool/dev odin-lint \
+  --root . --source-root src --collection odin_ui=.local/vendor/odin_ui \
+  src app/headless tool/schema test
 ```
 
-Use `./scripts/lint.sh` for the compiler precondition; the analyzer invocation alone
+Use `./tool/lint.sh` for the compiler precondition; the analyzer invocation alone
 does not check or compile the application. All shared rules always run on
 project-owned Odin, with the complete repository as consumer scope. Vendored
 Odin UI is mapped for imports and excluded from lint selection. The project's
 explicit dependency exceptions in [ARCHITECTURE.md](ARCHITECTURE.md#package-boundaries)
-remain authoritative. Shared linter v0.7.8 supports the project's direct data,
+remain authoritative. Shared linter v0.8.0 supports the project's direct data,
 pure validation and migration dependencies. Report any policy conflicts without
 filtering diagnostics or refactoring the approved architecture.
 
-Version 0.7.8 runs all 27 active rules. The linter checks source policy and
+Version 0.8.0 runs all 27 active rules. The linter checks source policy and
 FRP state boundaries, including known effects, protected-state writes,
 transactions and source-established publication preconditions. It does not check
 general memory/allocator lifetimes or require every copy to be a destructive
@@ -418,48 +418,47 @@ No consumer suppression or filtering is used.
 Exit `0` is clean, `1` means lint findings, and `2` means shared setup/analysis
 failed. Analyzer signals or unexpected exit statuses are reported as analysis
 failures with exit `2`. Setup or analysis failures are never a pass. The full commands
-`./scripts/check.sh` and `./scripts/check.sh browser` run their other checks and
+`./tool/check.sh` and `./tool/check.sh browser` run their other checks and
 builds before the same compiler/lint gate, preserving non-lint verification even
 when shared policy findings remain. `SIMPLIFY001` is an imperative lint error;
 review its eligibility and semantic safety before inlining. A retained finding
 continues to fail verification.
 
 The Nix package uses exact published source
-`5dfd2b313672ba7d6ad101e0151ae8826781dfd2` from `IgneousRed/odin-lint`, declared in
-`nix/odin-lint-source.nix`. Its canonical package recipe retains the compiler
-identity guard. The retained standalone runner supports `ODIN_LINT_THREAD_COUNT=1`
-per invocation; its effective thread setting participates in cache identity.
-Runtime linting uses the packaged CLI, without a project-local
-source/bootstrap cache, sibling checkout or installed skill.
+`7869b3670bb2209c8525852f7941e5f9dd4422cd` from `IgneousRed/odin-lint`, declared in
+the `odin-lint` input in `flake.lock`. Its canonical package recipe retains the compiler
+identity guard. Runtime linting uses the packaged CLI, without a copied standalone
+runner, project-local source/bootstrap cache, sibling checkout or installed skill.
 
 For explicit upgrades, review the selected full published commit and its
 integration/rule documentation, update the authoritative source declaration and
-canonical recipe as needed, and run `./scripts/commit-check.sh browser`. Moving
+canonical recipe as needed, and run `./tool/commit-check.sh browser`. Moving
 an upstream branch or installing another compiler does not change the lock.
 
 ## Shared dependency management
 
-`flake.lock` pins the common nixpkgs source. `nix/` holds the exact tool/source
-recipes and browser metadata; the environment manifest supplies their immutable
-paths. `scripts/dev COMMAND ...` is the common entry point, including for source
+`flake.lock` pins the common nixpkgs source. `nix/` holds the small consumer declarations; canonical dependency recipes
+come directly from the locked first-party sources; the environment manifest supplies their immutable
+paths. `tool/dev COMMAND ...` is the common entry point, including for source
 archives. It realizes `packages.<system>.dev-environment`, applies its manifest,
 and runs in the original project directory. Public launch/build/check scripts
 enter this environment automatically. For evaluation without realization, use
-`scripts/dev --eval ATTRIBUTE`, optionally adding Nix evaluation arguments such
+`tool/dev --eval ATTRIBUTE`, optionally adding Nix evaluation arguments such
 as `--raw --option allow-import-from-derivation false`. This uses the same
 declared-input staging; avoid raw `path:` references to a populated project.
 
-Before each commit, `scripts/check-deps` uses metadata generated from these
-source declarations to report available updates. It never rewrites locks or
-silently changes selected versions. The project environment has a GC root under
-`.work/nix/`; new retained fuzz captures keep their own closure root until those
-captures are deliberately removed. Existing recovery files, results and captures
-are preserved.
+Before each commit, `./tool/dev check-deps` reports immutable GitHub flake-input
+updates without changing pins. `--offline` validates their exact revisions/hashes
+without network access. These shared commands come from the pinned `nix-deps`
+package, not copied checker implementations. Availability is not a compatibility
+recommendation; the SDK/browser/native boundary stays at the reviewed versions.
 
-The dependency checker uses the rebuilt Python when it is already realized and
-registered in Nix; otherwise it downloads only its declared public Python
-bootstrap, with source builds disabled. Successful reports retarget the checker
-cache root, while failures preserve the previous root.
+Use `./tool/dev check-publication --staged` before commit and
+`./tool/dev check-publication --revision HEAD` before publication. It validates
+public instructions/license, reserved storage/export rules, inherited Git email
+and source boundaries. The project-owned outgoing hook additionally restricts
+refs and checks historically reclassified material. Existing data and recovery
+captures remain untouched.
 
 ## Releases
 
