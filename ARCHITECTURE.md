@@ -335,7 +335,7 @@ Nix-owned pinned Odin analyzer. All shared rules run on `src/`,
 `app/headless/`, `tool/schema/` and `test/`; there is no consumer analyzer
 bootstrap or parallel dependency cache.
 Setup/analysis errors and lint findings fail verification.
-Shared linter v0.8.0 supports the direct data, pure validation and migration
+Shared linter v0.8.1 supports the direct data, pure validation and migration
 dependencies in the package map above. Retain that map and report any policy
 conflicts without suppressing shared rules.
 See [the linter workflow](README.md#shared-odin-linter) for the exact pin,

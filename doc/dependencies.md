@@ -1,19 +1,19 @@
 # Dependency provenance
 
 The exact source revisions and NAR hashes live in `flake.lock`. The shared catalog
-and launcher use `nix-deps` 0.2.0 (`edc0d5056a495abe2a5600940b1be4be203a5431`);
+and launcher use `nix-deps` 0.2.1 (`0d2b4c7d450a71fed63451317389c0278f60bd01`);
 `nixpkgs` follows that input. Only the two first-party bootstrap files are copied
 under `tool/`, authenticated offline by `nix-project-dev.lock.json`. Their MIT
 license is retained at [license/nix-deps-LICENSE](license/nix-deps-LICENSE).
 
-1. Odin Lint 0.8.0: `7869b3670bb2209c8525852f7941e5f9dd4422cd`. Its canonical Nix
+1. Odin Lint 0.8.1: `7f25135cc9c686f70200f26e63a104dd25ff836b`. Its canonical Nix
    recipe is imported from that same input; `odin-lint.lock.json` must agree.
-2. Odin Fuzz 0.7.0: `c76c31cda00c32c5bc3a5b39a79408be718c163f`. The canonical
+2. Odin Fuzz 0.7.1: `3dcac262fd40b90ff08cc287472c6eab8d379311`. The canonical
    patch-free Nix package owns its compiler/scanner boundary; it is lazy outside
    the optional fuzz profile. Consult its published GUIDE, not implementation.
-3. Odin UI 0.2.15: `675efdc870e494af9719567e758088f7aa615bf5`. The consumer ZIP is
-   [odin_ui-v0.2.15.zip](https://github.com/IgneousRed/odin-ui/releases/download/v0.2.15/odin_ui-v0.2.15.zip),
-   SHA-256 `21bf8f5a8d44451bb7dfe01ca3412cc708b1224d8ad97d99762c470c324e5802`.
+3. Odin UI 0.2.16: `cf938c1af20c3f38e508967b8297ca851b430cbb`. The consumer ZIP is
+   [odin_ui-v0.2.16.zip](https://github.com/IgneousRed/odin-ui/releases/download/v0.2.16/odin_ui-v0.2.16.zip),
+   SHA-256 `dce67b2bb676f8e51682b6c5e5da89e69e02721d6d8d42a37dd31701b6c1e2cb`.
    `nix/odin-ui.nix` uses the same immutable source's canonical package recipe.
    `tool/prepare_dependencies.py` atomically creates `.local/vendor/odin_ui/` as
    ordinary, unmodified files. The MIT license remains there and in web output

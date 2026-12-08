@@ -1,11 +1,11 @@
 {
   description = "Locked development tools for Devil's Arena";
   inputs = {
-    nix-deps.url = "github:IgneousRed/nix-deps/edc0d5056a495abe2a5600940b1be4be203a5431";
+    nix-deps.url = "github:IgneousRed/nix-deps/0d2b4c7d450a71fed63451317389c0278f60bd01";
     nixpkgs.follows = "nix-deps/nixpkgs";
-    odin-lint = { url = "github:IgneousRed/odin-lint/7869b3670bb2209c8525852f7941e5f9dd4422cd"; flake = false; };
-    odin-fuzz = { url = "github:IgneousRed/odin-fuzz/c76c31cda00c32c5bc3a5b39a79408be718c163f"; flake = false; };
-    odin-ui = { url = "github:IgneousRed/odin-ui/675efdc870e494af9719567e758088f7aa615bf5"; flake = false; };
+    odin-lint = { url = "github:IgneousRed/odin-lint/7f25135cc9c686f70200f26e63a104dd25ff836b"; flake = false; };
+    odin-fuzz = { url = "github:IgneousRed/odin-fuzz/3dcac262fd40b90ff08cc287472c6eab8d379311"; flake = false; };
+    odin-ui = { url = "github:IgneousRed/odin-ui/cf938c1af20c3f38e508967b8297ca851b430cbb"; flake = false; };
   };
 
   outputs = { nixpkgs, nix-deps, odin-lint, odin-fuzz, odin-ui, ... }:
@@ -22,12 +22,12 @@
             pkgs.callPackage "${odin-lint}/nix/package.nix" {
               inherit odin;
               stdenv = if system == "aarch64-darwin" then llvmPackages.stdenv else pkgs.stdenv;
-              src = odin-lint; version = "0.8.0"; revision = odin-lint.rev;
+              src = odin-lint; version = "0.8.1"; revision = odin-lint.rev;
             };
           odinFuzz = pkgs.callPackage "${odin-fuzz}/nix/package.nix" {
             inherit odin llvmPackages;
             python3 = python;
-            src = odin-fuzz; version = "0.7.0"; patches = [];
+            src = odin-fuzz; version = "0.7.1"; patches = [];
           };
           odinUi = import ./nix/odin-ui.nix { inherit pkgs; source = odin-ui; };
           nodejs = pkgs.nodejs_26;
