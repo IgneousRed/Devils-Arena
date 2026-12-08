@@ -1,8 +1,8 @@
 { pkgs, source }:
 pkgs.callPackage "${source}/nix/source-package.nix" {
-  version = "0.2.15";
+  version = "0.2.16";
   src = pkgs.fetchurl {
-    url = "https://github.com/IgneousRed/odin-ui/releases/download/v0.2.15/odin_ui-v0.2.15.zip";
-    sha256 = "21bf8f5a8d44451bb7dfe01ca3412cc708b1224d8ad97d99762c470c324e5802";
+    url = "https://github.com/IgneousRed/odin-ui/releases/download/v0.2.16/odin_ui-v0.2.16.zip";
+    sha256 = "dce67b2bb676f8e51682b6c5e5da89e69e02721d6d8d42a37dd31701b6c1e2cb";
   };
 }

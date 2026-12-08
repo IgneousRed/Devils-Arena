@@ -87,8 +87,8 @@ or require the owner repository. Prepare updates with the owner's
 then review and integrate through this project's checks. Common launcher behavior
 is tested by the owner; capture-root and stronger privacy contracts stay here.
 
-The shared package catalog and native toolchain come from `nix-deps` 0.2.0
-(`edc0d5056a495abe2a5600940b1be4be203a5431`); `nixpkgs` follows its exact pin.
+The shared package catalog and native toolchain come from `nix-deps` 0.2.1
+(`0d2b4c7d450a71fed63451317389c0278f60bd01`); `nixpkgs` follows its exact pin.
 The compiler remains Odin `dev-2026-11a` (`9a6991685`/`9a69916`), with matching LLVM
 and Raylib 6.2. Apple Silicon macOS uses the verified LLVM 23.1.6 bundle in
 the locked `nix-deps` input and Python 3.15.2 rebuilt with that compiler. Linux retains the
@@ -167,8 +167,8 @@ local checks, then fuzzes; append `browser` for both headless browser engines.
 `./tool/check-deps` reports updates without changing locks; failed network or
 unsupported checks fail rather than report that dependencies are current.
 
-Fuzzing uses the Nix-owned `odin-fuzz` 0.7.0 package at published commit
-`c76c31cda00c32c5bc3a5b39a79408be718c163f` with the canonical patch-free Nix
+Fuzzing uses the Nix-owned `odin-fuzz` 0.7.1 package at published commit
+`3dcac262fd40b90ff08cc287472c6eab8d379311` with the canonical patch-free Nix
 package recipe. Source identity is in the `odin-fuzz` input in `flake.lock`; the package
 owns the immutable scanner and matching LLVM/ASan tools. The consumer does not
 fetch or build another tool copy. Apple Silicon macOS, `/usr/bin/sandbox-exec`,
@@ -184,7 +184,7 @@ selecting its tool, scanner and compiler. Ambient `PATH`, `ODIN_FUZZ*` overrides
 and inherited environment markers cannot select substitutes; unavailable locked
 dependencies stop the check before any fuzz command runs.
 When consulting upstream, read only its
-[GUIDE.md](https://github.com/IgneousRed/odin-fuzz/blob/c76c31cda00c32c5bc3a5b39a79408be718c163f/GUIDE.md),
+[GUIDE.md](https://github.com/IgneousRed/odin-fuzz/blob/3dcac262fd40b90ff08cc287472c6eab8d379311/GUIDE.md),
 never implementation source.
 
 `odin-fuzz.json` selects the windowless combat application in `app/headless/`.
@@ -361,7 +361,7 @@ license notices are recorded in [asset/README.md](asset/README.md).
 The generated `.local/vendor/odin_ui/` view contains the unmodified locked Odin UI source
 package. Its release ZIP and checksum are defined in `nix/odin-ui.nix`; the
 [dependency provenance](doc/dependencies.md) records provenance and licenses. The selected
-release is 0.2.15 at commit `675efdc870e494af9719567e758088f7aa615bf5`.
+release is 0.2.16 at commit `cf938c1af20c3f38e508967b8297ca851b430cbb`.
 `tool/odin-ui.sh` registers this ordinary-file view as collection `odin_ui`;
 application imports remain `odin_ui:raylib`. Web output retains `ODIN-UI-LICENSE.txt`.
 
@@ -402,11 +402,11 @@ does not check or compile the application. All shared rules always run on
 project-owned Odin, with the complete repository as consumer scope. Vendored
 Odin UI is mapped for imports and excluded from lint selection. The project's
 explicit dependency exceptions in [ARCHITECTURE.md](ARCHITECTURE.md#package-boundaries)
-remain authoritative. Shared linter v0.8.0 supports the project's direct data,
+remain authoritative. Shared linter v0.8.1 supports the project's direct data,
 pure validation and migration dependencies. Report any policy conflicts without
 filtering diagnostics or refactoring the approved architecture.
 
-Version 0.8.0 runs all 27 active rules. The linter checks source policy and
+Version 0.8.1 runs all 27 active rules. The linter checks source policy and
 FRP state boundaries, including known effects, protected-state writes,
 transactions and source-established publication preconditions. It does not check
 general memory/allocator lifetimes or require every copy to be a destructive
@@ -425,7 +425,7 @@ review its eligibility and semantic safety before inlining. A retained finding
 continues to fail verification.
 
 The Nix package uses exact published source
-`7869b3670bb2209c8525852f7941e5f9dd4422cd` from `IgneousRed/odin-lint`, declared in
+`7f25135cc9c686f70200f26e63a104dd25ff836b` from `IgneousRed/odin-lint`, declared in
 the `odin-lint` input in `flake.lock`. Its canonical package recipe retains the compiler
 identity guard. Runtime linting uses the packaged CLI, without a copied standalone
 runner, project-local source/bootstrap cache, sibling checkout or installed skill.
