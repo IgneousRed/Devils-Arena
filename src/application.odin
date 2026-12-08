@@ -41,7 +41,7 @@ FONT_SIZE :: 48
 
 MAX_FRAME_SECONDS :: f64(0.1)
 
-FONT_DATA :: #load("../assets/AtkinsonHyperlegibleNext-SemiBold.ttf", []u8)
+FONT_DATA :: #load("../asset/AtkinsonHyperlegibleNext-SemiBold.ttf", []u8)
 
 BACKGROUND :: rl.Color{19, 16, 22, 255}
 
@@ -477,7 +477,7 @@ compose :: proc(frame: ^Frame, data: state.Store, width, height: f32) {
 				imui.paragraph(&frame.layout, app_font, "Unavailable: owned by opponent", TEXT_SIZE, MUTED)
 			} else {
 				imui.paragraph(&frame.layout, app_font, "Selected" if owned else "Choose spell", TEXT_SIZE, INK)
-				append(&frame.buttons, Button{node = card, command = {kind = .Pick, spell = spell}})
+				append(&frame.buttons, Button{node = card, command = {kind = .Pick, spell = spell}, active = owned})
 			}
 			imui.close(&frame.layout)
 			if index % columns == columns - 1 || spell == .Swap {imui.close(&frame.layout)}
@@ -565,7 +565,7 @@ button :: proc(frame: ^Frame, label: string, command: state.Command, active: boo
 	})
 	imui.paragraph(&frame.layout, app_font, label, TEXT_SIZE, INK, width = nil)
 	imui.close(&frame.layout)
-	append(&frame.buttons, Button{node = node, command = command})
+	append(&frame.buttons, Button{node = node, command = command, active = active})
 }
 
 panel_button :: proc(frame: ^Frame, label: string, panel: Panel) {

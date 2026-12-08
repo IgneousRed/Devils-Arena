@@ -1,5 +1,5 @@
 #!/bin/sh
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-./scripts/dev python3 scripts/check-publication.py
-exec ./scripts/check-deps
+./tool/dev check-publication --staged
+exec ./tool/dev check-deps

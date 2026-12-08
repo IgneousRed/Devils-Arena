@@ -1,7 +1,7 @@
 {
   "applications": [
     {
-      "path": "apps/headless",
+      "path": "app/headless",
       "name": "combat-replay",
       "args": ["--inputs", "{file}", "--seed", "{seed}"],
       "files": ["fuzz/replay.json"]
