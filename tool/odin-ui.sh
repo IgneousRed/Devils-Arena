@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 project=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-compiler=${ODIN:?Enter the locked Nix project environment through tool/dev}
+compiler=${ODIN:?Enter the locked project environment through tool/dev}
 compiler=$(python3 - "$compiler" <<'PY'
 from pathlib import Path
 import shutil

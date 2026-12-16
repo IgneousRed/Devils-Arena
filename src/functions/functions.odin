@@ -303,7 +303,7 @@ decode_json :: proc(data: []u8, output: ^$T, max_bytes := state.MAX_SAVE_BYTES) 
 matches :: proc(value: json.Value, ti: ^reflect.Type_Info) -> bool {
 	base := reflect.type_info_base(ti)
 	#partial switch info in base.variant {
-	case reflect.Type_Info_Struct:
+	case ^reflect.Type_Info_Struct:
 		object, ok := value.(json.Object)
 		if !ok || len(object) != int(info.field_count) {return false}
 		for i in 0..<info.field_count {
@@ -311,23 +311,23 @@ matches :: proc(value: json.Value, ti: ^reflect.Type_Info) -> bool {
 			if !found || !matches(field, info.types[i]) {return false}
 		}
 		return true
-	case reflect.Type_Info_Array:
+	case ^reflect.Type_Info_Array:
 		array, ok := value.(json.Array)
 		if !ok || len(array) != info.count {return false}
 		for item in array {if !matches(item, info.elem) {return false}}
 		return true
-	case reflect.Type_Info_Slice:
+	case ^reflect.Type_Info_Slice:
 		array, ok := value.(json.Array)
 		if !ok {return false}
 		for item in array {if !matches(item, info.elem) {return false}}
 		return true
-	case reflect.Type_Info_Boolean:
+	case ^reflect.Type_Info_Boolean:
 		_, ok := value.(json.Boolean)
 		return ok
-	case reflect.Type_Info_String:
+	case ^reflect.Type_Info_String:
 		_, ok := value.(json.String)
 		return ok
-	case reflect.Type_Info_Integer:
+	case ^reflect.Type_Info_Integer:
 		number, ok := value.(json.Integer)
 		if !ok {return false}
 		// Equally wide destinations need only a sign check; a 64-bit shift would overflow.
@@ -338,16 +338,16 @@ matches :: proc(value: json.Value, ti: ^reflect.Type_Info) -> bool {
 			return number >= -limit && number < limit
 		}
 		return number >= 0 && number < json.Integer(1) << bits
-	case reflect.Type_Info_Enum:
+	case ^reflect.Type_Info_Enum:
 		number, ok := value.(json.Integer)
 		if !ok {return false}
 		for allowed in info.values {if number == json.Integer(allowed) {return true}}
-	case reflect.Type_Info_Bit_Set:
+	case ^reflect.Type_Info_Bit_Set:
 		number, ok := value.(json.Integer)
 		if !ok || number < 0 {return false}
 		mask := (json.Integer(1) << u32(info.upper - info.lower + 1)) - 1
 		return number & ~mask == 0
-	case reflect.Type_Info_Float:
+	case ^reflect.Type_Info_Float:
 		#partial switch number in value {
 		case json.Integer: return true
 		case json.Float: return !math.is_nan(number) && !math.is_inf(number) &&

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -50,16 +51,19 @@ class PublicationTests(unittest.TestCase):
             env=self.environment, text=True, capture_output=True)
 
     def test_shared_guard_uses_index_and_allows_public_instructions(self):
-        accepted = subprocess.run(['check-publication', '--staged'], cwd=self.root,
+        accepted = subprocess.run([str(GUARD.with_name('check-publication')), '--staged'], cwd=self.root,
             env=self.environment, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.write('design/draft.md', 'synthetic private fixture')
+        self.git('add', 'design')
         self.write('.local/data/private.txt', 'synthetic local fixture')
         self.git('add', '-f', '.local')
         (self.root / '.local/data/private.txt').unlink()
-        rejected = subprocess.run(['check-publication', '--staged'], cwd=self.root,
+        rejected = subprocess.run([str(GUARD.with_name('check-publication')), '--staged'], cwd=self.root,
             env=self.environment, capture_output=True, text=True)
         self.assertNotEqual(rejected.returncode, 0)
-        self.assertIn('reserved/private/local', rejected.stderr)
+        self.assertIn('design/draft.md: reserved/private/local', rejected.stderr)
+        self.assertIn('.local/data/private.txt: reserved/private/local', rejected.stderr)
 
     def test_historical_private_path_is_rejected_after_tip_removal(self):
         clean = self.git('rev-parse', 'HEAD')
@@ -80,6 +84,7 @@ class PublicationTests(unittest.TestCase):
         oid = self.git('rev-parse', 'HEAD:doc/copied.md')
         # An isolated test-owned guard uses a synthetic portable denylist.
         self.write('guard/check-outgoing.py', GUARD.read_text())
+        shutil.copy(GUARD.with_name('check-publication'), self.root / 'guard')
         self.write('guard/publication-denylist.json', json.dumps({'fingerprints': [hashlib.sha256(oid.encode()).hexdigest()]}))
         with patch(__name__ + '.GUARD', self.root / 'guard/check-outgoing.py'):
             result = self.outgoing()

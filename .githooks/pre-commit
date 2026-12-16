@@ -1,5 +1,4 @@
 #!/bin/sh
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-./tool/dev check-publication --staged
-exec ./tool/dev check-deps
+exec ./tool/check-publication --staged

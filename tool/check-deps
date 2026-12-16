@@ -1,3 +1,81 @@
-#!/bin/sh
-set -eu
-exec "$(dirname "$0")/dev" check-deps "$@"
+#!/usr/bin/env python3
+"""Validate pins, then report available releases without rewriting the locks."""
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+
+from dependencies import LOCK, ROOT, TOOL
+
+
+def validate(value, pattern, name):
+    if not re.fullmatch(pattern, value):
+        raise ValueError(f'invalid {name}')
+
+
+def versions():
+    if hashlib.sha256((TOOL / 'odin-path').read_bytes()).hexdigest() != LOCK['odin']['bootstrap_sha256']:
+        raise ValueError('Odin bootstrap does not match the lock')
+    lint = json.loads((ROOT / 'odin-lint.lock.json').read_text())
+    validate(lint['revision'], '[0-9a-f]{40}', 'odin-lint revision')
+    validate(LOCK['odin-lint']['runner_sha256'], '[0-9a-f]{64}', 'runner hash')
+    versions = {}
+    for name, pin in LOCK.items():
+        versions[name] = pin['version']
+        if 'revision' in pin:
+            validate(pin['revision'], '[0-9a-f]{40}', name + ' revision')
+        if name == 'odin-lint':
+            continue
+        for archive in pin.get('archives', {'source': pin}).values():
+            validate(archive['sha256'], '[0-9a-f]{64}', name + ' digest')
+            validate(archive['url'], 'https://[^ ]+', name + ' URL')
+    packages = json.loads((TOOL / 'package-lock.json').read_text())['packages']
+    versions['playwright'] = json.loads((TOOL / 'package.json').read_text())['devDependencies']['playwright']
+    for module in ('playwright', 'playwright-core'):
+        package = packages['node_modules/' + module]
+        if package['version'] != versions['playwright']:
+            raise ValueError(f'{module} version does not match lock')
+        validate(package['integrity'], 'sha512-[a-zA-Z0-9+/]{86}==', module + ' integrity')
+    return versions, lint['repository']
+
+
+def latest(name, lint_repository):
+    curl = ['curl', '-qfsSL', '--proto', '=https', '--max-time', '30']
+    if name in ('node', 'playwright'):
+        url = ('https://nodejs.org/dist/index.json' if name == 'node'
+               else 'https://registry.npmjs.org/playwright/latest')
+        data = json.loads(subprocess.check_output([*curl, url]))
+        if name == 'node':
+            return next(item['version'][1:] for item in data if re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', item['version']))
+        return data['version']
+    if name == 'emscripten':
+        url = 'https://raw.githubusercontent.com/emscripten-core/emsdk/main/emscripten-releases-tags.json'
+        manifest = json.loads(subprocess.check_output([*curl, url]))
+        if manifest['releases'][LOCK[name]['version']] != LOCK[name]['revision']:
+            raise ValueError('Emscripten SDK revision no longer matches the release')
+        return manifest['aliases']['latest']
+    repository = lint_repository if name == 'odin-lint' else LOCK[name]['repository']
+    url = f'https://github.com/{repository}/releases/'
+    final = subprocess.check_output([*curl, '-o', '/dev/null', '-w', '%{url_effective}', url + 'latest'], text=True)
+    if '/releases/tag/' not in final:
+        raise ValueError(f'no release for {name}')
+    return final.rsplit('/', 1)[1].lstrip('v')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--offline', action='store_true')
+    args = parser.parse_args()
+    current, repository = versions()
+    for name, pinned in current.items():
+        available = '' if args.offline else latest(name, repository)
+        print(f'{name}: pinned {pinned}' + (f', latest {available}' if available else ''))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(f'Dependency check failed: {error}')

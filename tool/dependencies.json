@@ -1,0 +1,66 @@
+{
+  "odin": {
+    "version": "dev-2026-12",
+    "revision": "709b1cf510c95f4890976aae2f57e06e2efde230",
+    "repository": "odin-lang/Odin",
+    "archives": {
+      "linux-x64": {
+        "url": "https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-linux-amd64-dev-2026-12.tar.gz",
+        "sha256": "ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01"
+      }
+    },
+    "bootstrap_sha256": "6514078c869df3d65d81a6b32422d0859c2a342d733026c0130f6ce7bd56ea78"
+  },
+  "node": {
+    "version": "26.15.0",
+    "archives": {
+      "darwin-arm64": {
+        "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.gz",
+        "sha256": "6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406"
+      },
+      "linux-x64": {
+        "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz",
+        "sha256": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6"
+      }
+    }
+  },
+  "emscripten": {
+    "version": "7.0.5",
+    "revision": "0c579737e35d4ae5609d3984dbda51ac113f7dff",
+    "archives": {
+      "darwin-arm64": {
+        "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/mac/0c579737e35d4ae5609d3984dbda51ac113f7dff/wasm-binaries-arm64.tar.xz",
+        "sha256": "a62346f3b926c82133d6ffea9c82b79532e6ba26de3c3a99bc61dbeb74e3dbbc"
+      },
+      "linux-x64": {
+        "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/0c579737e35d4ae5609d3984dbda51ac113f7dff/wasm-binaries.tar.xz",
+        "sha256": "7f9040402eddaa48a673ba1d4268a83b3271222fe6534d7d579f8607e715ebd0"
+      }
+    }
+  },
+  "raylib": {
+    "version": "6.2",
+    "repository": "raysan5/raylib",
+    "revision": "02566453880e06bec97f5b8160fa6fe1e98397ca",
+    "url": "https://codeload.github.com/raysan5/raylib/tar.gz/02566453880e06bec97f5b8160fa6fe1e98397ca",
+    "sha256": "46d2b8ab1960480d197d84e6d01620c1d920603c2970169c8964d5e6f7a1085a"
+  },
+  "odin-ui": {
+    "version": "0.2.20",
+    "repository": "IgneousRed/odin-ui",
+    "revision": "1df8f2fbeffc7322a0337282eafa38a6b0d58f01",
+    "url": "https://github.com/IgneousRed/odin-ui/releases/download/v0.2.20/odin_ui-v0.2.20.zip",
+    "sha256": "f08be1b2a46ae1baf54012f089a50f7df043ef1ee7fae400adf60e827f0ecb0d"
+  },
+  "odin-lint": {
+    "version": "0.9.0",
+    "runner_sha256": "24333e3183f0583ed9e2692b60daa1f0c48ea33dd2b876e145e7b4d8a8488c5e"
+  },
+  "odin-fuzz": {
+    "version": "0.8.1",
+    "repository": "IgneousRed/odin-fuzz",
+    "revision": "c2bd6a8b0625e1b869c5de7d26e681f7a85f04ae",
+    "url": "https://codeload.github.com/IgneousRed/odin-fuzz/tar.gz/c2bd6a8b0625e1b869c5de7d26e681f7a85f04ae",
+    "sha256": "f46442c43d1eb3dcf0804cf6794454cbdc723a80c6e87095c934cb3c962c8d27"
+  }
+}

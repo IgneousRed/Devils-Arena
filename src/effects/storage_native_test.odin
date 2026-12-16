@@ -17,7 +17,7 @@ import "core:testing"
 // The lint command runs this executable in an isolated temporary working directory.
 @(test)
 native_storage_locations_preserve_legacy_input :: proc(t: ^testing.T) {
-	if os.exists(".git") || os.exists("flake.nix") || os.exists(".local") || os.exists("binaries/save.json") {
+	if os.exists(".git") || os.exists("tool/dependencies.json") || os.exists(".local") || os.exists("binaries/save.json") {
 		testing.expect(t, false, "Storage tests require an isolated empty working directory; existing data was left untouched")
 		return
 	}

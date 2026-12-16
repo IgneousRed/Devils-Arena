@@ -307,13 +307,11 @@ while browser animation frames continue, demonstrating why animation frames alon
 cannot acknowledge input. The historical failed WebKit log does not establish its
 exact low-level scheduling path; the new checks directly observe sampling and results.
 
-Public scripts enter the locked Nix environment through `tool/dev`. The
-launcher stages only flake definitions and explicitly allowed metadata, so Git
-checkouts and source archives work without capturing results or caches. Nix owns
-the compiler, matching native Raylib, WebAssembly archive, SDK and runtime. The
-Web archive uses the canonical PLATFORM_WEB/STATIC/OPENGL_ES2 recipe. The SDK's
-upstream cache is prepared and frozen inside its Nix derivation; missing variants
-fail instead of creating a project cache. Fixtures stay inside `.work/`.
+Public scripts use `tool/dev` to select verified upstream releases from the
+[dependency locks](doc/dependencies.md). Native builds use the compiler's matching
+Raylib bindings and library. Web builds use the official SDK and compile Raylib
+as PLATFORM_WEB/STATIC/OPENGL_ES2. Writable SDK data and the static archive
+are isolated by input identity under `.local/web/`. Fixtures stay in `.work/`.
 
 Odin UI is an unmodified locked source package, copied atomically to the ignored
 ordinary-file view `.local/vendor/odin_ui/`. Application imports retain collection
@@ -331,11 +329,10 @@ publication and HTTP tests, shell/JavaScript syntax checks, dependency-free Node
 recovery tests, and native/debug/release builds. It finishes with
 `tool/lint.sh`, which requires successful native, browser development/release,
 headless and schema compiler checks and Odin tests before invoking the
-Nix-owned pinned Odin analyzer. All shared rules run on `src/`,
-`app/headless/`, `tool/schema/` and `test/`; there is no consumer analyzer
-bootstrap or parallel dependency cache.
+pinned Odin analyzer. All shared rules run on `src/`,
+`app/headless/`, `tool/schema/` and `test/`; the upstream runner builds the CLI on first use.
 Setup/analysis errors and lint findings fail verification.
-Shared linter v0.8.1 supports the direct data, pure validation and migration
+Shared linter v0.9.0 supports the direct data, pure validation and migration
 dependencies in the package map above. Retain that map and report any policy
 conflicts without suppressing shared rules.
 See [the linter workflow](README.md#shared-odin-linter) for the exact pin,
@@ -349,10 +346,9 @@ snapshot recovery. They neither inspect nor disturb other project processes.
 Test web builds stay in `.work/` and do not replace `.work/build/web/`. Engine test
 declarations use Odin's test-only file directive and are excluded from application
 builds.
-`script/browser.sh` uses the exact Nix-owned Playwright package and native
-Chromium/WebKit bundles, with no npm install or browser-download fallback. The
-current browser bundle is native Apple Silicon macOS 26; standard Linux web
-build/check targets remain separate from this runtime coverage.
+`script/browser.sh` installs the locked Playwright module with npm and uses its
+shared headless Chromium and WebKit installations. Browser test sessions run
+in isolated fixtures without per-fixture executable installations.
 
 `tool/headless.sh` builds the `app/headless/` windowless replay application
 in `.work/build/headless`. `tool/fuzz.sh` uses the same application with ASan and
@@ -366,7 +362,7 @@ Private source copies and build-specific corpora keep fuzzing separate
 from active development sessions. `tool/commit-check.sh` adds this fuzz gate
 after dependency-update checks and the existing local gates. Its stage-one adapter
 reads only `summary.json`; actual finding triage belongs to Gemini 4 Neon. New retained
-unresolved runs retain their exact Nix environment and opaque evidence under
+unresolved runs retain setup identity and opaque evidence under
 `.local/fuzz/triage/`; clean runs retain corpus and the latest safe summary/setup
 only. Temporary campaigns and source captures stay in `.work/fuzz/` until checked,
 then are removed. Persistent corpus lives in `.local/fuzz/corpus/`. GUI, browser

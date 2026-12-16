@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -6,87 +5,42 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-
-PROJECT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location('fuzz_runner', PROJECT / 'tool/run_odin_fuzz.py')
-runner = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(runner)
+from tool import run_odin_fuzz as runner
 
 
 class FuzzSetupTest(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.environment = Path(self.temporary.name)
-        (self.environment / 'share').mkdir()
-        (self.environment / 'bin').mkdir()
-        self.variables = {}
-        for name, filename in [('ODIN_FUZZ', 'odin-fuzz'), ('ODIN_FUZZ_SCANNER', 'scanner'),
-                               ('ODIN', 'application-odin'), ('FUZZ_ODIN', 'fuzz-odin')]:
-            executable = self.environment / 'bin' / filename
-            executable.write_text('#!/bin/sh\nexit 99\n')
-            executable.chmod(0o755)
-            self.variables[name] = str(executable)
-        self.variables['FUZZ_ODIN_ROOT'] = str(self.environment / 'fuzz-odin-root')
-        self.manifest = self.environment / 'share/project-environment.json'
-        self.manifest.write_text(json.dumps({'schema': 1, 'variables': self.variables, 'unset': ['EM_CACHE']}))
+    def test_direct_setup_selects_locked_toolchain_and_ignores_substitutes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tool = root / 'odin-fuzz'
+            tool.touch()
+            compiler = {'ODIN': '/chosen/odin', 'ODIN_ROOT': '/chosen', 'ODIN_UI_SOURCE': '/chosen/ui'}
+            overrides = {'ODIN': '/other/compiler', 'ODIN_FUZZ_SCANNER': '/other/scanner',
+                         'PATH': '/untrusted', 'ODIN_FUZZ_LLVM_BIN': '/other/llvm',
+                         'ODIN_FUZZ_SCANNER_CACHE': '/other/cache', 'SDKROOT': '/other/sdk'}
+            with patch.dict(os.environ, overrides), patch.object(runner.dependencies, 'compiler', return_value=compiler), \
+                    patch.object(runner.dependencies, 'package', return_value=root) as package:
+                selected, odin, env = runner.locked_setup()
+                package.assert_called_once_with('odin-fuzz')
+                self.assertEqual(selected, str(tool))
+                self.assertEqual(odin, compiler['ODIN'])
+                self.assertEqual(env['ODIN_ROOT'], compiler['ODIN_ROOT'])
+                self.assertNotIn('ODIN_FUZZ_SCANNER', env)
+                self.assertNotIn('SDKROOT', env)
+                self.assertNotIn('/untrusted', env['PATH'])
+                self.assertNotIn('/other', env['ODIN_FUZZ_SCANNER_CACHE'])
+                self.assertEqual(env['PATH'].split(os.pathsep)[:2],
+                                 [env['ODIN_FUZZ_LLVM_BIN'], env['ODIN_FUZZ_LLD_BIN']])
+                tool.unlink()
+                with self.assertRaisesRegex(RuntimeError, 'Missing locked'):
+                    runner.locked_setup()
 
-    def test_public_entrypoint_selects_only_the_fuzz_profile(self):
-        scripts = self.environment / 'project/tool'
-        scripts.mkdir(parents=True)
-        (scripts / 'fuzz.sh').write_bytes((PROJECT / 'tool/fuzz.sh').read_bytes())
-        (scripts / 'dev').write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
-        (scripts / 'dev').chmod(0o755)
-        result = runner.subprocess.run(['sh', str(scripts / 'fuzz.sh'), '--budget', '1'],
-                                       text=True, capture_output=True, check=True)
-        self.assertEqual(result.stdout.splitlines(), ['--profile', 'fuzz', 'nice', '-n', '10',
-                         'python3', 'tool/run_odin_fuzz.py', '--budget', '1'])
-
-    def test_selects_current_checkout_and_ignores_ambient_substitutes(self):
-        with patch.dict(os.environ, {'PATH': '/untrusted', 'ODIN': '/other/odin',
-                                     'ODIN_FUZZ': '/other/tool', 'ODIN_FUZZ_SCANNER': '/other/scanner',
-                                     'ODIN_FUZZ_TOOL': '/legacy/tool', 'EM_CACHE': '/old/cache',
-                                     'PROJECT_NIX_ENVIRONMENT': '/stale/environment'}), \
-                patch.object(runner.subprocess, 'check_output', return_value=str(self.environment)) as evaluate, \
-                patch.object(runner.subprocess, 'run') as execute:
-            tool, odin, environment = runner.locked_setup()
-        self.assertEqual(tool, self.variables['ODIN_FUZZ'])
-        self.assertEqual(odin, self.variables['FUZZ_ODIN'])
-        self.assertEqual(environment['ODIN'], self.variables['FUZZ_ODIN'])
-        self.assertEqual(environment['ODIN_ROOT'], self.variables['FUZZ_ODIN_ROOT'])
-        self.assertEqual(environment['ODIN_FUZZ_SCANNER'], self.variables['ODIN_FUZZ_SCANNER'])
-        self.assertNotIn('ODIN_FUZZ_TOOL', environment)
-        self.assertNotIn('EM_CACHE', environment)
-        self.assertEqual(environment['PROJECT_NIX_ENVIRONMENT'], str(self.environment))
-        self.assertEqual(environment['PATH'].split(os.pathsep)[0], str(self.environment / 'bin'))
-        self.assertNotIn('/untrusted', environment['PATH'])
-        self.assertEqual(evaluate.call_args.args[0], [str(PROJECT / 'tool/dev'), '--eval',
-                         'packages.aarch64-darwin.fuzz-environment.outPath', '--raw',
-                         '--option', 'allow-import-from-derivation', 'false'])
-        execute.assert_not_called()
-
-    def test_missing_locked_environment_does_not_fall_back(self):
-        self.manifest.unlink()
-        with patch.object(runner.subprocess, 'check_output', return_value=str(self.environment)), \
-                patch.object(runner.subprocess, 'run') as execute:
-            with self.assertRaises(OSError):
+    def test_unavailable_compiler_stops_before_tool_setup(self):
+        with patch.object(runner.dependencies, 'compiler', side_effect=RuntimeError('not installed')), \
+                patch.object(runner.dependencies, 'package') as package:
+            with self.assertRaisesRegex(RuntimeError, 'not installed'):
                 runner.locked_setup()
-        execute.assert_not_called()
-
-    def test_missing_locked_scanner_does_not_fall_back(self):
-        Path(self.variables['ODIN_FUZZ_SCANNER']).unlink()
-        with patch.object(runner.subprocess, 'check_output', return_value=str(self.environment)), \
-                patch.object(runner.subprocess, 'run') as execute:
-            with self.assertRaisesRegex(RuntimeError, 'Locked fuzz dependencies'):
-                runner.locked_setup()
-        execute.assert_not_called()
-
-    def test_failed_checkout_evaluation_does_not_fall_back(self):
-        with patch.object(runner.subprocess, 'check_output', side_effect=runner.subprocess.CalledProcessError(2, 'dev')), \
-                patch.object(runner.subprocess, 'run') as execute:
-            with self.assertRaises(runner.subprocess.CalledProcessError):
-                runner.locked_setup()
-        execute.assert_not_called()
+            package.assert_not_called()
 
 
 class FuzzStorageTest(unittest.TestCase):
@@ -102,11 +56,12 @@ class FuzzStorageTest(unittest.TestCase):
         (root / '.private/do-not-copy.txt').write_text('synthetic private marker')
         (root / 'AGENTS.md').write_text('synthetic public instructions')
         work, store = root / '.work/fuzz', root / '.local/fuzz'
-        environment = {'PROJECT_NIX_ENVIRONMENT': '/synthetic/locked-environment'}
+        environment = {}
 
         def explore(args, env):
             self.assertEqual(args[args.index('--thread-count') + 1], '1')
-            project = Path(args[2])
+            self.assertEqual(args[:4], [runner.sys.executable, '-B', '/synthetic/tool', 'explore'])
+            project = Path(args[4])
             self.assertFalse((project / '.private').exists())
             self.assertTrue((project / 'AGENTS.md').is_file())
             corpus = Path(args[args.index('--corpus-dir') + 1])
@@ -142,15 +97,16 @@ class FuzzStorageTest(unittest.TestCase):
         self.assertEqual(list(work.iterdir()), [])
         self.assertTrue((store / 'latest-summary.json').is_file())
         self.assertEqual(next((store / 'corpus').rglob('synthetic-case')).read_bytes(), b'synthetic fixture')
-        return store, run
+        return store
 
     def test_clean_campaign_keeps_corpus_not_staging(self):
-        store, _ = self.campaign(0)
+        store = self.campaign(0)
         self.assertFalse((store / 'triage').exists())
         self.assertFalse(list(store.rglob('synthetic-staging')))
 
     def test_unsuccessful_campaign_preserves_restricted_evidence_outside_work(self):
-        store, run = self.campaign(2)
+        store = self.campaign(2)
         retained = next((store / 'triage').iterdir())
         self.assertTrue((retained / 'runs/synthetic-run/synthetic-staging').is_file())
-        self.assertEqual(run.call_args.args[0][-1], str(retained / 'nix-environment'))
+        self.assertEqual(json.loads((retained / 'setup.json').read_text())['source'],
+                         runner.dependencies.LOCK['odin-fuzz'])

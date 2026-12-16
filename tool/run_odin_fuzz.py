@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the Nix-owned fuzz tool and verify only its safe setup/coverage summary."""
+"""Run the locked standalone fuzz tool and verify only its safe setup/coverage summary."""
 import argparse
 import json
 import math
@@ -10,6 +10,11 @@ import subprocess
 import sys
 import tempfile
 
+if __package__:
+    from . import dependencies
+else:
+    import dependencies
+
 
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / '.work' / 'fuzz'
@@ -17,32 +22,20 @@ STORE = ROOT / '.local' / 'fuzz'
 
 
 def locked_setup():
-    # Evaluate this checkout even for direct calls or inherited/stale markers.
-    # Evaluation never realizes a missing environment or starts the fuzz tool.
-    selected = subprocess.check_output([
-        str(ROOT / 'tool/dev'), '--eval',
-        'packages.aarch64-darwin.fuzz-environment.outPath', '--raw',
-        '--option', 'allow-import-from-derivation', 'false'], text=True).strip()
-    directory = Path(selected)
-    if not directory.is_absolute():
-        raise RuntimeError('Locked Nix environment is unavailable; use tool/fuzz.sh')
-    manifest = json.loads((directory / 'share/project-environment.json').read_text())
-    if manifest['schema'] != 1:
-        raise RuntimeError('Unsupported locked environment manifest')
-    variables = manifest['variables']
-    tool, scanner, odin = (variables[name] for name in ('ODIN_FUZZ', 'ODIN_FUZZ_SCANNER', 'FUZZ_ODIN'))
-    for executable in (tool, scanner, odin):
-        if not Path(executable).is_absolute() or not os.access(executable, os.X_OK):
-            raise RuntimeError('Locked fuzz dependencies are unavailable; use tool/fuzz.sh')
-    environment = {name: value for name, value in os.environ.items()
-                   if not name.startswith('ODIN_FUZZ') and name not in manifest['unset']}
-    environment.update(variables)
-    # The published tool's compiler/scanner remain one verified package boundary.
-    # Application builds may use a newer backend without substituting it here.
-    environment.update(ODIN=odin, ODIN_ROOT=variables['FUZZ_ODIN_ROOT'])
-    environment.update(PROJECT_ROOT=str(ROOT), PROJECT_NIX_ENVIRONMENT=str(directory),
-                       PATH=os.pathsep.join((str(directory / 'bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin')))
-    return tool, odin, environment
+    # Both the direct CLI and shell entry use the verified application compiler.
+    # The pinned tool builds its matching scanner, never an ambient override.
+    environment = {key: os.environ[key] for key in ('HOME', 'TMPDIR', 'LANG') if key in os.environ}
+    environment.update(dependencies.compiler())
+    tool = dependencies.package('odin-fuzz') / 'odin-fuzz'
+    if not tool.is_file(follow_symlinks=False):
+        raise RuntimeError('Missing locked odin-fuzz entry point')
+    llvm = '/opt/homebrew/opt/llvm/bin'
+    lld = '/opt/homebrew/opt/lld/bin'
+    environment.update(ODIN_FUZZ_LLVM_BIN=llvm, ODIN_FUZZ_LLD_BIN=lld,
+                       ODIN_FUZZ_SCANNER_CACHE=str(dependencies.CACHE / 'scanner'),
+                       PATH=os.pathsep.join([llvm, lld, environment['ODIN_ROOT'],
+                                            '/usr/bin', '/bin', '/usr/sbin', '/sbin']))
+    return str(tool), environment['ODIN'], environment
 
 
 def main():
@@ -60,7 +53,8 @@ def main():
         parser.error('--thread-count must be positive')
     tool, odin, environment = locked_setup()
     WORK.mkdir(parents=True, exist_ok=True)
-    subprocess.run([tool, 'doctor', '--odin', odin], check=True, env=environment)
+    command = [sys.executable, '-B', tool]
+    subprocess.run([*command, 'doctor', '--odin', odin], check=True, env=environment)
     subprocess.run([sys.executable, str(ROOT / 'tool/prepare_dependencies.py')], check=True, env=environment)
     # Generate seeds/configuration in a private copy. Never replace files used by
     # an active development session, and include uncommitted application changes.
@@ -99,8 +93,14 @@ def main():
         reports = Path(tempfile.mkdtemp(prefix='check-', dir=WORK))
         accepted = False
         try:
+            setup = {
+                'application_build': build, 'seed': args.seed, 'thread_count': args.thread_count,
+                'odin': odin, 'tool': tool, 'source': dependencies.LOCK['odin-fuzz'],
+                'compiler': dependencies.LOCK['odin']['revision'],
+            }
+            (reports / 'setup.json').write_text(json.dumps(setup, indent=2) + '\n')
             status = subprocess.call([
-                tool, 'explore', str(project), '--odin', odin,
+                *command, 'explore', str(project), '--odin', odin,
                 '--work-dir', str(reports), '--corpus-dir', str(STORE / 'corpus' / build),
                 '--budget', str(args.budget), '--seed', str(args.seed),
                 '--thread-count', str(args.thread_count)], env=environment)
@@ -110,11 +110,7 @@ def main():
             summary_bytes = created.pop().read_bytes()
             summary = json.loads(summary_bytes)
             (STORE / 'latest-summary.json').write_bytes(summary_bytes)
-            (STORE / 'latest-setup.json').write_text(json.dumps({
-                'application_build': build, 'seed': args.seed,
-                'environment': environment['PROJECT_NIX_ENVIRONMENT'],
-                'odin': odin, 'tool': tool,
-            }, indent=2) + '\n')
+            shutil.copyfile(reports / 'setup.json', STORE / 'latest-setup.json')
             if status == 1 or summary['finding_count'] > 0 or summary['status'] == 'findings':
                 print(f"Fuzz check found {summary['finding_count']} confirmed findings; Gemini 4 Neon triage is required.", file=sys.stderr)
                 return 1
@@ -140,13 +136,10 @@ def main():
                 # reusable corpus and the latest safe setup/coverage summary only.
                 shutil.rmtree(reports)
             else:
-                # Preserve unsuccessful campaign evidence; actual findings require Gemini triage.
-                # Preserve its opaque evidence outside disposable work storage.
+                # Keep opaque evidence with its own setup identity outside disposable scratch.
                 triage = STORE / 'triage'
                 triage.mkdir(exist_ok=True)
-                retained = Path(shutil.move(reports, triage / reports.name))
-                subprocess.run([str(ROOT / 'tool/retain-nix-environment'),
-                                str(retained / 'nix-environment')], check=True, env=environment)
+                shutil.move(reports, triage / reports.name)
 
 
 if __name__ == '__main__':

@@ -29,12 +29,10 @@ raylib; native and windowless `app/headless/` targets remain supported.
 
 ## Tools and verification
 
-Nix is the one-time prerequisite. Use `tool/dev` and the pinned `nix-deps` catalog,
-not ambient tools or a parallel bootstrap. `nix/source-files` limits evaluation
-inputs; use `tool/dev --eval ATTRIBUTE` instead of a populated-project `path:`
-reference. The two hash-locked launcher files are the narrow first-party bootstrap
-copy exception. All other dependency sources/recipes come from immutable inputs;
-Odin UI is a generated ordinary-file view at `.local/vendor/odin_ui/`.
+Use `tool/dev` and [the documented public inputs](doc/dependencies.md).
+Verify the pinned `tool/odin-path` bootstrap and leave its shared compiler tree pristine.
+Keep verified build inputs outside disposable outputs. Preserve the generated
+Odin UI ordinary-file view at `.local/vendor/odin_ui/`.
 
 1. After code edits run `ODIN_THREAD_COUNT=1 ODIN_LINT_THREAD_COUNT=1 ./tool/lint.sh`.
    It checks native, browser development/release, headless and schema targets, plus
@@ -46,7 +44,8 @@ Odin UI is a generated ordinary-file view at `.local/vendor/odin_ui/`.
    WebKit coverage. `./tool/commit-check.sh browser` adds the dependency check and
    required final-tree fuzz gate. Use per-invocation compiler thread settings,
    including `ODIN_THREAD_COUNT=1` and `ODIN_LINT_THREAD_COUNT=1`.
-3. Before every commit run `./tool/dev check-deps`, shared publication checks and
+3. Run `./tool/check-deps` for dependency changes, requested maintenance and releases.
+   Before every commit run staged publication checks and
    `./tool/fuzz.sh` after applicable regressions/compiler/lint checks. Only approved
    upgrades change pins. Missing setup, skipped intended targets or analysis errors
    are blockers, not passing checks.
@@ -67,11 +66,9 @@ Odin UI is a generated ordinary-file view at `.local/vendor/odin_ui/`.
 
 ## Storage and publication
 
-Public destination: `IgneousRed/Devils-Arena`. Independent private companion:
-`IgneousRed/devils-arena-private`. Public builds must not depend on the companion.
-Private intended design/planning belongs in `design/`, `todo/` and `rework/` there;
-history and maintained experiments use `archive/` and `experiment/`. Implemented
-behavior remains self-contained in public docs.
+Public destination: `IgneousRed/Devils-Arena`. Private publication is restricted
+to the separately configured approved companion remote. No public command may
+require that checkout.
 
 `push` also means release: bump root `VERSION` once, commit verified `main`, create
 `v<VERSION>` at that same commit and publish a GitHub Release. Retry with the same

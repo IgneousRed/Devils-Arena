@@ -18,7 +18,7 @@ BUILDS = ROOT / '.work/build/dev/builds'
 CURRENT = BUILDS.parent / 'current'
 POLL_SECONDS = 0.3
 DEBOUNCE_SECONDS = 0.5
-WATCH_ROOTS = ('src', 'app', 'web', 'asset', 'tool', 'script', 'nix', 'flake.nix', 'flake.lock', '.local/vendor/odin_ui', 'LICENSE')
+WATCH_ROOTS = ('src', 'app', 'web', 'asset', 'tool', 'script', 'odin-lint.lock.json', '.local/vendor/odin_ui', 'LICENSE')
 RUNTIME_ASSETS = ('index.html', 'game.js', 'game.wasm', 'odin.js', 'dev.js', 'recording.js')
 ASSETS = (*RUNTIME_ASSETS, 'LICENSE.txt', 'RAYLIB-LICENSE.txt', 'FONT-LICENSE.txt', 'ODIN-UI-LICENSE.txt')
 

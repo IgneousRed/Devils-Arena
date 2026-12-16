@@ -71,47 +71,26 @@ files, builds without optimization with debug symbols, and preserves the active
 session across successful updates. Use `--port 8002` to choose another port.
 The narrow status endpoint is `/__dev/status`.
 
-Install [Nix](https://nixos.org/download/) once before using the project commands.
-The public scripts enter the exact environment from `flake.nix`/`flake.lock` and
-`nix/`; they work from a Git checkout or extracted source archive. Only explicitly
-listed source/metadata inputs enter Nix evaluation; generated results and caches
-stay outside it. Missing Nix produces a prerequisite error, never another installer.
+## Setup
 
-Run `./tool/dev` to enter the locked development shell, or `./tool/dev COMMAND` to run one command.
-
-The two launcher files are vendored from `nix-deps` (logical source name `nix-project-dev`); their source revision
-and hashes are recorded in `nix-project-dev.lock.json`. Normal offline tests check
-their bytes and executable modes. Activation does not read this maintainer lock
-or require the owner repository. Prepare updates with the owner's
-`tool/sync update PROJECT --revision FULL_COMMIT --output NEW_REVIEW_WORKTREE`,
-then review and integrate through this project's checks. Common launcher behavior
-is tested by the owner; capture-root and stronger privacy contracts stay here.
-
-The shared package catalog and native toolchain come from `nix-deps` 0.2.1
-(`0d2b4c7d450a71fed63451317389c0278f60bd01`); `nixpkgs` follows its exact pin.
-The compiler remains Odin `dev-2026-11a` (`9a6991685`/`9a69916`), with matching LLVM
-and Raylib 6.2. Apple Silicon macOS uses the verified LLVM 23.1.6 bundle in
-the locked `nix-deps` input and Python 3.15.2 rebuilt with that compiler. Linux retains the
-existing catalog toolchain. Emscripten keeps its coupled LLVM 24 bundle.
-The SDK, Node, Python, first-party tools and browser dependencies
-are immutable Nix outputs; installed Homebrew versions do not select dependencies.
-Use Apple Silicon macOS 26 for web and native builds. The x86-64 Linux recipe
-has not been tested on Linux. The pinned
-native browser bundle and fuzz tool require Apple Silicon macOS; this browser
-bundle requires macOS 26. macOS SDK/Xcode Command Line Tools remain system prerequisites.
-
-Prepare the locked web artifacts and generated Odin UI view with:
+On Apple Silicon macOS, use Xcode Command Line Tools with SDK 27.2, Homebrew
+LLVM and LLD 23.1.7, Python 3.13 or newer, Git, curl, tar and Make. Check
+`brew info llvm lld` for compatible versions before installing. Linux x86-64
+uses the official compiler binary instead. Full browser and release checks
+target macOS 26 on Apple Silicon.
+From a fresh checkout or extracted source archive, run:
 
 ```sh
 ./tool/setup-web.sh
+./tool/build.sh debug
 ```
 
-No existing cache, sibling checkout or personal skill is required. Nix shares
-identical dependencies across projects. The SDK's upstream cache is prepared and
-frozen in its Nix derivation; missing variants fail explicitly and must be added
-to that canonical recipe. Runtime cache overrides are not used. Source assets
-remain in the repository. Odin UI is copied atomically from its locked package to
-ignored `.local/vendor/odin_ui/`, preserving the `odin_ui` collection and licenses.
+Setup verifies public downloads, prepares the compiler and Odin UI collection
+and builds WebGL Raylib. For native-only setup on macOS run `./tool/odin-path`
+instead. Ordinary macOS builds verify the retained compiler without downloading
+it. Native builds fetch the UI on first use. Keep the [dependency caches](doc/dependencies.md)
+to rebuild offline after removing generated output. No sibling checkout,
+access token or global SDK installation is required.
 
 Build deployable web files explicitly:
 
@@ -137,8 +116,9 @@ The first command checks Odin code and shared lint policies, transaction/codec
 and combat invariants, headless replays, atomic web publication, development recovery, shell/JavaScript
 syntax, and native/debug/release builds. The second adds
 Chromium and WebKit coverage for browser input, HiDPI, scrolling, saves, source
-reload, and recovery. `script/browser.sh` uses the exact Nix-owned Playwright
-module and native Chromium/WebKit bundles; it does not run npm or download browsers.
+reload, and recovery. `script/browser.sh` uses the locked Playwright
+module. First use installs it with npm and downloads the matching headless
+Chromium and WebKit binaries into the standard Playwright cache.
 For a focused run, use `./script/browser.sh test/browser.mjs --engine=webkit`
 (or `--engine=chromium`); the default browser check retains both engines and the
 release checks always run. Fixtures and screenshots stay in `.work/browser-*/` and use an isolated local server.
@@ -150,10 +130,10 @@ the locked compiler or changing other flags; an explicit compiler argument wins.
 The fuzz driver forwards the same count to both seed generation and the supported
 upstream `--thread-count` option (or accepts that option directly). With neither
 setting, the fuzz driver retains upstream's two-thread default. For one-thread
-finishing, including any initial Nix package realization:
+finishing:
 
 ```sh
-NIX_CONFIG='cores = 1' ODIN_THREAD_COUNT=1 ./tool/commit-check.sh browser
+ODIN_THREAD_COUNT=1 ODIN_LINT_THREAD_COUNT=1 ./tool/commit-check.sh browser
 ```
 
 Before committing, run the applicable checks above and the fuzz check:
@@ -167,29 +147,18 @@ local checks, then fuzzes; append `browser` for both headless browser engines.
 `./tool/check-deps` reports updates without changing locks; failed network or
 unsupported checks fail rather than report that dependencies are current.
 
-Fuzzing uses the Nix-owned `odin-fuzz` 0.7.1 package at published commit
-`3dcac262fd40b90ff08cc287472c6eab8d379311` with the canonical patch-free Nix
-package recipe. Source identity is in the `odin-fuzz` input in `flake.lock`; the package
-owns the immutable scanner and matching LLVM/ASan tools. The consumer does not
-fetch or build another tool copy. Apple Silicon macOS, `/usr/bin/sandbox-exec`,
-and the platform's SDK tools are required. Unsupported hosts fail instead of skip.
-The packaged fuzzer uses the shared LLVM 23 compiler/scanner boundary. It remains
-lazy and separate from the ordinary development environment: `tool/fuzz.sh` enters `tool/dev --profile fuzz`.
-Normal build/check/run commands do not realize or retain that profile.
-Its locked `FUZZ_ODIN` selection
-is separate from the application's compiler; changing the application backend
-does not substitute a compiler inside that package boundary.
-Normal and direct runner calls evaluate this checkout's locked environment before
-selecting its tool, scanner and compiler. Ambient `PATH`, `ODIN_FUZZ*` overrides
-and inherited environment markers cannot select substitutes; unavailable locked
-dependencies stop the check before any fuzz command runs.
+The headless gate uses Odin Fuzz 0.8.1 with its own scanner and the verified
+application compiler. It selects the matching Homebrew LLVM and LLD tools.
+It requires Apple Silicon macOS and `/usr/bin/sandbox-exec`. Missing tools or
+unsupported systems fail rather than skipping verification. Application builds
+and ordinary tests do not install the campaign toolchain.
 When consulting upstream, read only its
-[GUIDE.md](https://github.com/IgneousRed/odin-fuzz/blob/3dcac262fd40b90ff08cc287472c6eab8d379311/GUIDE.md),
+[GUIDE.md](https://github.com/IgneousRed/odin-fuzz/blob/c2bd6a8b0625e1b869c5de7d26e681f7a85f04ae/GUIDE.md),
 never implementation source.
 
 `odin-fuzz.json` selects the windowless combat application in `app/headless/`.
 The wrapper copies the current project into private scratch, supplies its exact
-build identity, and generates a valid replay below 4 KiB through `--example`. Seed
+build identity, and generates a valid replay below 4 KiB through `--example-inputs`. Seed
 overrides enter through the application's `--seed` option. This exercises real
 replay decoding, combat procedures and engine commits. Native window/input,
 rendering, browser integration and player-storage/recovery I/O are outside this
@@ -205,7 +174,7 @@ failures, confirmed bugs, timeouts and withheld failures using `summary.json`
 only. Actual finding evidence, remediation and reproduction belong exclusively to
 the project's authorized Gemini 4 Neon triage workflow. Ordinary setup and
 infrastructure diagnosis uses the supported guide and safe summary. New retained
-unresolved runs root their Nix environment closure. Clean campaigns remove their
+unresolved runs retain their setup record and opaque evidence. Clean campaigns remove their
 temporary source captures and binaries from `.work/fuzz/`, retaining only corpus
 and the latest safe summary/setup record in `.local/fuzz/`. Findings-free
 exploration is bounded evidence, not a proof of correctness.
@@ -220,7 +189,7 @@ separate private companion; they are not required to build or use the game.
 
 Generated native/web outputs use `.work/build/`, and package staging uses
 `.work/package/`. Persistent reproducible dependency views use `.local/vendor/odin_ui/`,
-verified against the immutable Nix payload. Recipes, pins, checksums, licenses and
+verified against the locked UI release. Recipes, pins, checksums, licenses and
 reference fixtures remain public; builds never modify pristine dependency sources.
 `.local/vendor/` is ignored and excluded from both public and private uploads. `.work/` is disposable:
 completed tasks must not leave crucial information there.
@@ -340,8 +309,8 @@ Open `.work/build/schema/runtime.dbml` or `.work/build/schema/persistence.dbml` 
 and run **DBML: Open Preview to the Side** using the dbdiagram extension. Runtime
 shows the authoritative store; persistence shows player-save and development-reload
 payloads. The script reads compiled Odin types, including fields, enum values and
-array dimensions, so rerun it after changing state definitions. It requires only
-Odin and a shell, and works from any directory.
+array dimensions, so rerun it after changing state definitions. It uses the standard
+compiler setup and works from any directory.
 
 Boxes represent types and lines represent inline containment. The `__diagram_id`
 fields exist only to connect boxes in DBML; they are never stored. Array positions
@@ -358,18 +327,11 @@ license notices are recorded in [asset/README.md](asset/README.md).
 
 ## Shared UI dependency
 
-The generated `.local/vendor/odin_ui/` view contains the unmodified locked Odin UI source
-package. Its release ZIP and checksum are defined in `nix/odin-ui.nix`; the
-[dependency provenance](doc/dependencies.md) records provenance and licenses. The selected
-release is 0.2.16 at commit `cf938c1af20c3f38e508967b8297ca851b430cbb`.
-`tool/odin-ui.sh` registers this ordinary-file view as collection `odin_ui`;
-application imports remain `odin_ui:raylib`. Web output retains `ODIN-UI-LICENSE.txt`.
-
-Check newer releases before every commit, but adopt changes explicitly. Update
-the source pin/checksum, prepare the generated view and run the affected browser
-checks. Application-specific UI remains outside the package; reusable fixes
-belong upstream. The application retains the compatibility API; the generated
-[MIGRATING.md](.local/vendor/odin_ui/MIGRATING.md) describes the two-pass API.
+The generated `.local/vendor/odin_ui/` view contains unmodified Odin UI sources.
+See [dependency provenance](doc/dependencies.md) for pins and licenses.
+`tool/odin-ui.sh` registers the `odin_ui` collection; the application imports
+`odin_ui:raylib`. Web output includes `ODIN-UI-LICENSE.txt`. For approved upgrades,
+verify the new ZIP, update its lock, regenerate the view and run browser checks.
 
 ## Shared Odin linter
 
@@ -389,7 +351,7 @@ are `-vet -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized
 package scopes. Separate `-vet-unused-procedures` passes cover the closed native,
 browser development/release, schema and headless entry points; attributed tests
 retain every other check. The pinned compiler incorrectly reports `@(test)`
-procedures as unused even under `odin test`. Only success invokes the packaged analyzer:
+procedures as unused even under `odin test`. Only success invokes the locked analyzer:
 
 ```sh
 ./tool/dev odin-lint \
@@ -402,11 +364,11 @@ does not check or compile the application. All shared rules always run on
 project-owned Odin, with the complete repository as consumer scope. Vendored
 Odin UI is mapped for imports and excluded from lint selection. The project's
 explicit dependency exceptions in [ARCHITECTURE.md](ARCHITECTURE.md#package-boundaries)
-remain authoritative. Shared linter v0.8.1 supports the project's direct data,
+remain authoritative. Shared linter v0.9.0 supports the project's direct data,
 pure validation and migration dependencies. Report any policy conflicts without
 filtering diagnostics or refactoring the approved architecture.
 
-Version 0.8.1 runs all 27 active rules. The linter checks source policy and
+Version 0.9.0 runs all 27 active rules. The linter checks source policy and
 FRP state boundaries, including known effects, protected-state writes,
 transactions and source-established publication preconditions. It does not check
 general memory/allocator lifetimes or require every copy to be a destructive
@@ -424,34 +386,18 @@ when shared policy findings remain. `SIMPLIFY001` is an imperative lint error;
 review its eligibility and semantic safety before inlining. A retained finding
 continues to fail verification.
 
-The Nix package uses exact published source
-`7f25135cc9c686f70200f26e63a104dd25ff836b` from `IgneousRed/odin-lint`, declared in
-the `odin-lint` input in `flake.lock`. Its canonical package recipe retains the compiler
-identity guard. Runtime linting uses the packaged CLI, without a copied standalone
-runner, project-local source/bootstrap cache, sibling checkout or installed skill.
-
-For explicit upgrades, review the selected full published commit and its
-integration/rule documentation, update the authoritative source declaration and
-canonical recipe as needed, and run `./tool/commit-check.sh browser`. Moving
-an upstream branch or installing another compiler does not change the lock.
+The [locked public revision](odin-lint.lock.json) and matching runner digest
+in [the dependency lock](tool/dependencies.json) select the analyzer. Its
+upstream runner builds and caches the stamped CLI on first use. Review upstream
+integration and rule changes before updating both pins together.
 
 ## Shared dependency management
 
-`flake.lock` pins the common nixpkgs source. `nix/` holds the small consumer declarations; canonical dependency recipes
-come directly from the locked first-party sources; the environment manifest supplies their immutable
-paths. `tool/dev COMMAND ...` is the common entry point, including for source
-archives. It realizes `packages.<system>.dev-environment`, applies its manifest,
-and runs in the original project directory. Public launch/build/check scripts
-enter this environment automatically. For evaluation without realization, use
-`tool/dev --eval ATTRIBUTE`, optionally adding Nix evaluation arguments such
-as `--raw --option allow-import-from-derivation false`. This uses the same
-declared-input staging; avoid raw `path:` references to a populated project.
-
-Before each commit, `./tool/dev check-deps` reports immutable GitHub flake-input
-updates without changing pins. `--offline` validates their exact revisions/hashes
-without network access. These shared commands come from the pinned `nix-deps`
-package, not copied checker implementations. Availability is not a compatibility
-recommendation; the SDK/browser/native boundary stays at the reviewed versions.
+`./tool/dev COMMAND` enters the compiler environment; use `--web` to include
+the SDK or `--browser` for Playwright. Public scripts select the appropriate mode.
+`./tool/check-deps --offline` validates lock metadata. The online form reports
+available releases without changing locks; run it for dependency changes,
+requested maintenance and releases. Availability alone does not imply compatibility.
 
 Use `./tool/dev check-publication --staged` before commit and
 `./tool/dev check-publication --revision HEAD` before publication. It validates

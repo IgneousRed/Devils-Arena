@@ -15,10 +15,10 @@ if (process.argv.length > 3 || (selectedEngine && !['--engine=chromium', '--engi
 
 const root = resolve('.');
 const fixture = await mkdtemp(resolve('.work/browser-'));
-for (const directory of ['src', 'app', 'tool', 'script', 'web', 'asset', 'nix']) {
+for (const directory of ['src', 'app', 'tool', 'script', 'web', 'asset']) {
   await cp(resolve(root, directory), resolve(fixture, directory), {recursive:true});
 }
-for (const file of ['LICENSE', 'AGENTS.md', 'odin-lint.lock.json', 'flake.nix', 'flake.lock']) {
+for (const file of ['LICENSE', 'AGENTS.md', 'odin-lint.lock.json']) {
   await cp(resolve(root, file), resolve(fixture, file));
 }
 await cp(resolve(root, '.local/vendor/odin_ui'), resolve(fixture, '.local/vendor/odin_ui'), {recursive:true});

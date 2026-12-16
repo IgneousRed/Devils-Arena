@@ -54,7 +54,7 @@ emit_type :: proc(d: ^Diagram, info: ^reflect.Type_Info) {
 	d.seen[info.id] = true
 	base := reflect.type_info_base(info)
 	#partial switch value in base.variant {
-	case reflect.Type_Info_Struct:
+	case ^reflect.Type_Info_Struct:
 		assert(value.soa_kind == .None && .raw_union not_in value.flags,
 			   "Diagram generation needs explicit support for SoA and union structs")
 		fmt.sbprintf(&d.text, "Table %s {{\n", name)
@@ -68,29 +68,29 @@ emit_type :: proc(d: ^Diagram, info: ^reflect.Type_Info) {
 			child := field.type
 			many := false
 			for {
-				array, ok := reflect.type_info_base(child).variant.(reflect.Type_Info_Array)
+				array, ok := reflect.type_info_base(child).variant.(^reflect.Type_Info_Array)
 				if !ok {break}
 				child = array.elem
 				many = true
 			}
 			child_base := reflect.type_info_base(child)
 			#partial switch _ in child_base.variant {
-			case reflect.Type_Info_Struct:
+			case ^reflect.Type_Info_Struct:
 				emit_type(d, child)
 				relation := "-"
 				if many {relation = "<"}
 				fmt.sbprintf(&d.text, "// Inline containment, not a stored foreign key.\nRef: %s.%s %s %s.%s\n\n",
 							 name, field.name, relation, type_name(child), CONNECTOR)
-			case reflect.Type_Info_Enum:
+			case ^reflect.Type_Info_Enum:
 				emit_type(d, child)
-			case reflect.Type_Info_Integer, reflect.Type_Info_Float,
-				 reflect.Type_Info_Boolean, reflect.Type_Info_String:
+			case ^reflect.Type_Info_Integer, ^reflect.Type_Info_Float,
+				 ^reflect.Type_Info_Boolean, ^reflect.Type_Info_String:
 				// Leaf values retain their Odin type, including array dimensions.
 			case:
 				panic(fmt.tprintf("Unsupported stored field: %s.%s (%v)", name, field.name, field.type.id))
 			}
 		}
-	case reflect.Type_Info_Enum:
+	case ^reflect.Type_Info_Enum:
 		fmt.sbprintf(&d.text, "Enum %s {{\n", name)
 		for enum_name, i in value.names {
 			fmt.sbprintf(&d.text, "  %s [note: 'Odin value %d']\n", enum_name, value.values[i])
@@ -102,6 +102,6 @@ emit_type :: proc(d: ^Diagram, info: ^reflect.Type_Info) {
 }
 
 type_name :: proc(info: ^reflect.Type_Info) -> string {
-	if named, ok := info.variant.(reflect.Type_Info_Named); ok {return named.name}
+	if named, ok := info.variant.(^reflect.Type_Info_Named); ok {return named.name}
 	return fmt.tprintf("%v", info.id)
 }
