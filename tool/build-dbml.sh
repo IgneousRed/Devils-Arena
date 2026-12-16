@@ -5,7 +5,7 @@ if [ "$#" -ne 0 ]; then echo 'Usage: tool/build-dbml.sh' >&2; exit 1; fi
 mkdir -p .work .work/build/schema
 work=$(mktemp -d .work/schema.XXXXXX)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
-./tool/odin-ui.sh build tool/schema -vet -out:"$work/schema"
+./tool/dev ./tool/odin-ui.sh build tool/schema -vet -out:"$work/schema"
 for diagram in runtime persistence; do
     "$work/schema" "$diagram" > "$work/$diagram.dbml"
 done

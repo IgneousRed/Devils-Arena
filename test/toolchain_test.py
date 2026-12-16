@@ -2,11 +2,34 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 class ToolchainTest(unittest.TestCase):
+    def test_ui_setup_repairs_links_even_when_the_files_match(self):
+        project = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory(dir=project / '.work') as temporary:
+            root = Path(temporary)
+            (root / 'tool').mkdir()
+            for name in ('prepare_dependencies.py', 'publish.py'):
+                shutil.copyfile(project / 'tool' / name, root / 'tool' / name)
+            source = root / 'source'
+            (source / 'raylib').mkdir(parents=True)
+            (source / 'raylib/raylib.odin').write_text('fixture')
+            (source / 'LICENSE').write_text('license')
+            target = root / '.local/vendor/odin_ui'
+            (target / 'raylib').mkdir(parents=True)
+            (target / 'raylib/raylib.odin').symlink_to(source / 'raylib/raylib.odin')
+            (target / 'LICENSE').symlink_to(source / 'LICENSE')
+            (target / 'stale').symlink_to(source / 'missing')
+            subprocess.run([sys.executable, 'tool/prepare_dependencies.py'], check=True,
+                           cwd=root, env=dict(os.environ, ODIN_UI_SOURCE=str(source)))
+            self.assertFalse(any(path.is_symlink() for path in target.rglob('*')))
+            self.assertEqual((target / 'LICENSE').read_text(), 'license')
+            self.assertEqual((target / 'raylib/raylib.odin').read_text(), 'fixture')
+
     def test_web_setup_uses_the_locked_compiler_and_artifacts(self):
         project = Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory(dir=project / '.work') as temporary:
@@ -36,7 +59,7 @@ class ToolchainTest(unittest.TestCase):
             rejected = subprocess.run(['sh', 'tool/odin-ui.sh', '--compiler'], cwd=root,
                                       env=environment, capture_output=True, text=True)
             self.assertNotEqual(rejected.returncode, 0)
-            self.assertIn('locked Nix project environment', rejected.stderr)
+            self.assertIn('locked project environment', rejected.stderr)
 
     def test_invocation_thread_count_reaches_the_existing_compiler(self):
         project = Path(__file__).resolve().parent.parent

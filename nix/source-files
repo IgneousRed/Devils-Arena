@@ -1,2 +1,0 @@
-# Metadata required for the immutable environment; application code stays outside evaluation.
-odin-lint.lock.json

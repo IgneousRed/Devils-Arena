@@ -119,8 +119,8 @@ class DevelopmentTest(unittest.TestCase):
         self.assertNotEqual(dev.fingerprint(cache), before)
         self.assertEqual(dev.fingerprint(cache), dev.fingerprint())
 
-    def test_raylib_recipe_changes_trigger_builds(self):
-        recipe = self.root / 'nix/web-raylib.nix'
+    def test_dependency_lock_changes_trigger_builds(self):
+        recipe = self.root / 'tool/dependencies.json'
         recipe.parent.mkdir()
         recipe.write_text('original build recipe')
         cache = {}

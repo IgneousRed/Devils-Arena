@@ -10,7 +10,7 @@ import sys
 
 def check(outgoing):
     for oid in outgoing:
-        subprocess.run(['check-publication', '--revision', oid], check=True)
+        subprocess.run([str(Path(__file__).with_name('check-publication')), '--revision', oid], check=True)
     # Public one-way fingerprints keep this safeguard portable without
     # publishing private bytes, raw old object IDs or machine-local recovery.
     audit = Path(__file__).with_name('publication-denylist.json')

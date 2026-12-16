@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")/.."
-./tool/setup-web.sh
+python3 tool/prepare_dependencies.py
 . ./tool/emscripten.sh
-: "${PLAYWRIGHT_BROWSERS_PATH:?The locked Nix browser environment is required}"
-: "${PLAYWRIGHT_MODULE:?The locked Nix Playwright module is required}"
-export PLAYWRIGHT_BROWSERS_PATH
+: "${PLAYWRIGHT_MODULE:?The locked Playwright module is required}"
 exec "$NODE" "$@"
