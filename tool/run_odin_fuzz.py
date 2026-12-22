@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the locked standalone fuzz tool and verify only its safe setup/coverage summary."""
+"""Run the selected standalone fuzz tool and verify only its safe setup/coverage summary."""
 import argparse
 import json
 import math
@@ -11,9 +11,9 @@ import sys
 import tempfile
 
 if __package__:
-    from . import dependencies
+    from . import dependencies, local_deps
 else:
-    import dependencies
+    import dependencies, local_deps
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,12 +21,13 @@ WORK = ROOT / '.work' / 'fuzz'
 STORE = ROOT / '.local' / 'fuzz'
 
 
-def locked_setup():
+def locked_setup(sources=None):
     # Both the direct CLI and shell entry use the verified application compiler.
-    # The pinned tool builds its matching scanner, never an ambient override.
+    # The selected tool builds its matching scanner, never an ambient override.
+    sources = sources or {}
     environment = {key: os.environ[key] for key in ('HOME', 'TMPDIR', 'LANG') if key in os.environ}
-    environment.update(dependencies.compiler())
-    tool = dependencies.package('odin-fuzz') / 'odin-fuzz'
+    environment.update(dependencies.compiler(sources.get('odin-ui')))
+    tool = (sources.get('odin-fuzz') or dependencies.package('odin-fuzz')) / 'odin-fuzz'
     if not tool.is_file(follow_symlinks=False):
         raise RuntimeError('Missing locked odin-fuzz entry point')
     llvm = '/opt/homebrew/opt/llvm/bin'
@@ -51,26 +52,32 @@ def main():
         parser.error('--budget must be positive')
     if args.thread_count <= 0:
         parser.error('--thread-count must be positive')
-    tool, odin, environment = locked_setup()
+    sources = local_deps.select([])
+    tool, odin, environment = locked_setup(sources)
+    store = STORE / 'development' if sources else STORE
+    if sources:
+        print('Development campaign only. Official checks require published pins.', file=sys.stderr)
     WORK.mkdir(parents=True, exist_ok=True)
     command = [sys.executable, '-B', tool]
-    subprocess.run([*command, 'doctor', '--odin', odin], check=True, env=environment)
-    subprocess.run([sys.executable, str(ROOT / 'tool/prepare_dependencies.py')], check=True, env=environment)
     # Generate seeds/configuration in a private copy. Never replace files used by
     # an active development session, and include uncommitted application changes.
     with tempfile.TemporaryDirectory(prefix='project-', dir=WORK) as temporary:
+        if 'odin-fuzz' in sources:
+            environment['ODIN_FUZZ_SCANNER_CACHE'] = str(Path(temporary) / 'scanner')
+        subprocess.run([*command, 'doctor', '--odin', odin], check=True, env=environment)
+        subprocess.run([sys.executable, str(ROOT / 'tool/prepare_dependencies.py')], check=True, env=environment)
         project = Path(temporary) / 'project'
         shutil.copytree(ROOT, project, symlinks=True, ignore=lambda _, names: [
             name for name in names if name.startswith('.') or name in ('binaries', '__pycache__', 'node_modules')])
         # Hidden dependency views are excluded by the upstream snapshotter.
-        # Materialize the locked payload under an ordinary relative collection.
+        # Materialize the selected payload under an ordinary relative collection.
         ui = project / 'dependency/odin_ui'
         if ui.exists() or ui.is_symlink():
             if ui.is_symlink():
                 ui.unlink()
             else:
                 shutil.rmtree(ui)
-        shutil.copytree(ROOT / '.local/vendor/odin_ui', ui)
+        shutil.copytree(sources.get('odin-ui', ROOT / '.local/vendor/odin_ui'), ui)
         config = json.loads((project / 'odin-fuzz.json').read_text())
         config.setdefault('collections', {})['odin_ui'] = 'dependency/odin_ui'
         environment = dict(environment, ODIN_UI_SOURCE=str(ui))
@@ -89,7 +96,7 @@ def main():
         seeds = project / 'fuzz'
         seeds.mkdir(exist_ok=True)
         (seeds / 'replay.json').write_bytes(seed)
-        STORE.mkdir(parents=True, exist_ok=True)
+        store.mkdir(parents=True, exist_ok=True)
         reports = Path(tempfile.mkdtemp(prefix='check-', dir=WORK))
         accepted = False
         try:
@@ -98,10 +105,14 @@ def main():
                 'odin': odin, 'tool': tool, 'source': dependencies.LOCK['odin-fuzz'],
                 'compiler': dependencies.LOCK['odin']['revision'],
             }
+            if sources:
+                setup['local'] = {name: path.name for name, path in sources.items()}
+                if 'odin-fuzz' in sources:
+                    setup['source'] = {'local': sources['odin-fuzz'].name}
             (reports / 'setup.json').write_text(json.dumps(setup, indent=2) + '\n')
             status = subprocess.call([
                 *command, 'explore', str(project), '--odin', odin,
-                '--work-dir', str(reports), '--corpus-dir', str(STORE / 'corpus' / build),
+                '--work-dir', str(reports), '--corpus-dir', str(store / 'corpus' / build),
                 '--budget', str(args.budget), '--seed', str(args.seed),
                 '--thread-count', str(args.thread_count)], env=environment)
             created = list(reports.glob('runs/*/summary.json'))
@@ -109,10 +120,10 @@ def main():
                 raise RuntimeError('Expected one safe odin-fuzz summary; check tool setup and supported output contract')
             summary_bytes = created.pop().read_bytes()
             summary = json.loads(summary_bytes)
-            (STORE / 'latest-summary.json').write_bytes(summary_bytes)
-            shutil.copyfile(reports / 'setup.json', STORE / 'latest-setup.json')
+            (store / 'latest-summary.json').write_bytes(summary_bytes)
+            shutil.copyfile(reports / 'setup.json', store / 'latest-setup.json')
             if status == 1 or summary['finding_count'] > 0 or summary['status'] == 'findings':
-                print(f"Fuzz check found {summary['finding_count']} confirmed findings; authorized triage is required.", file=sys.stderr)
+                print(f"Fuzz check found {summary['finding_count']} confirmed findings. Stop for authorized triage.", file=sys.stderr)
                 return 1
             if status != 0 or summary['status'] != 'ok':
                 print('Fuzz check did not complete; inspect summary.json for setup and infrastructure checks.', file=sys.stderr)
@@ -145,6 +156,6 @@ def main():
 if __name__ == '__main__':
     try:
         sys.exit(main())
-    except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f'odin-fuzz check failed: {error}', file=sys.stderr)
         sys.exit(2)

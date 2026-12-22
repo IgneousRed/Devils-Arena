@@ -1,7 +1,7 @@
 # Reserved project storage
-/.private/
-/.local/
-/.work/
+.private/
+.local/
+.work/
 
 # Machine/editor files
 .DS_Store

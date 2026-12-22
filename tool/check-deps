@@ -1,81 +1,207 @@
 #!/usr/bin/env python3
-"""Validate pins, then report available releases without rewriting the locks."""
+"""Audit declared pins and explicit local inputs without installing or updating them."""
 import argparse
+import base64
 import hashlib
 import json
+import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 
-from dependencies import LOCK, ROOT, TOOL
+ROOT = Path(__file__).resolve().parent.parent
+REPOSITORIES = {
+    'odin': 'odin-lang/Odin', 'raylib': 'raysan5/raylib', 'odin-ui': 'IgneousRed/odin-ui',
+    'odin-lint': 'IgneousRed/odin-lint', 'odin-fuzz': 'IgneousRed/odin-fuzz',
+}
+VERSION = r'[0-9]+\.[0-9]+\.[0-9]+'
+FORMULAE = ('llvm', 'lld')
+FORMATS = {'odin': r'dev-[0-9]{4}-[0-9]{2}[a-z]?', 'raylib': r'[0-9]+\.[0-9]+(?:\.[0-9]+)?'}
+ERRORS = (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError)
+
+
+def read(path, staged):
+    mode = '100755' if path == 'tool/odin-path' else '100644'
+    if staged:
+        # Never consult an unstaged lock or let a partial clone fetch missing blobs.
+        def git(*args):
+            return subprocess.check_output(['git', '--no-replace-objects', *args], cwd=ROOT,
+                                           env=dict(os.environ, GIT_NO_LAZY_FETCH='1'))
+        entry = git('ls-files', '--stage', '--', path).split()
+        if len(entry) != 4 or entry[0].decode() != mode or entry[2] != b'0':
+            raise ValueError(f'missing or invalid staged input: {path}')
+        return git('cat-file', 'blob', entry[1])
+    source = ROOT / path
+    if not source.is_file(follow_symlinks=False) or (mode == '100755' and not os.access(source, os.X_OK)):
+        raise ValueError(f'missing or invalid input: {path}')
+    return source.read_bytes()
 
 
 def validate(value, pattern, name):
-    if not re.fullmatch(pattern, value):
+    if not isinstance(value, str) or not re.fullmatch(pattern, value):
         raise ValueError(f'invalid {name}')
 
 
-def versions():
-    if hashlib.sha256((TOOL / 'odin-path').read_bytes()).hexdigest() != LOCK['odin']['bootstrap_sha256']:
-        raise ValueError('Odin bootstrap does not match the lock')
-    lint = json.loads((ROOT / 'odin-lint.lock.json').read_text())
-    validate(lint['revision'], '[0-9a-f]{40}', 'odin-lint revision')
-    validate(LOCK['odin-lint']['runner_sha256'], '[0-9a-f]{64}', 'runner hash')
-    versions = {}
-    for name, pin in LOCK.items():
-        versions[name] = pin['version']
-        if 'revision' in pin:
-            validate(pin['revision'], '[0-9a-f]{40}', name + ' revision')
-        if name == 'odin-lint':
-            continue
-        for archive in pin.get('archives', {'source': pin}).values():
-            validate(archive['sha256'], '[0-9a-f]{64}', name + ' digest')
-            validate(archive['url'], 'https://[^ ]+', name + ' URL')
-    packages = json.loads((TOOL / 'package-lock.json').read_text())['packages']
-    versions['playwright'] = json.loads((TOOL / 'package.json').read_text())['devDependencies']['playwright']
+def formula_version(name, version, revision):
+    validate(version, VERSION, name + ' stable version')
+    if type(revision) is not int or revision < 0:
+        raise ValueError(f'invalid {name} formula revision')
+    return f'{version} revision {revision}'
+
+
+def npm_version(staged):
+    manifest = json.loads(read('tool/package.json', staged))
+    lock = json.loads(read('tool/package-lock.json', staged))
+    version = manifest['devDependencies']['playwright']
+    validate(version, VERSION, 'Playwright version')
+    packages = lock['packages']
+    if (lock['lockfileVersion'] != 3 or lock['name'] != manifest['name'] or
+            set(packages) != {'', 'node_modules/playwright', 'node_modules/playwright-core'} or
+            packages['']['name'] != manifest['name'] or
+            any('dependencies' in source for source in (manifest, packages[''], packages['node_modules/playwright-core'])) or
+            manifest['devDependencies'] != {'playwright': version} or
+            packages['']['devDependencies'] != manifest['devDependencies'] or
+            packages['node_modules/playwright']['dependencies'] != {'playwright-core': version}):
+        raise ValueError('npm lock does not match the Playwright dependency graph')
     for module in ('playwright', 'playwright-core'):
         package = packages['node_modules/' + module]
-        if package['version'] != versions['playwright']:
-            raise ValueError(f'{module} version does not match lock')
-        validate(package['integrity'], 'sha512-[a-zA-Z0-9+/]{86}==', module + ' integrity')
-    return versions, lint['repository']
+        url = f'https://registry.npmjs.org/{module}/-/{module}-{version}.tgz'
+        if package['version'] != version or package['resolved'] != url:
+            raise ValueError(f'{module} version or URL does not match lock')
+        integrity = package['integrity']
+        validate(integrity, r'sha512-[a-zA-Z0-9+/]{86}==', module + ' integrity')
+        encoded = integrity[7:]
+        if base64.b64encode(base64.b64decode(encoded)).decode() != encoded:
+            raise ValueError(f'invalid {module} integrity')
+    return version
 
 
-def latest(name, lint_repository):
-    curl = ['curl', '-qfsSL', '--proto', '=https', '--max-time', '30']
-    if name in ('node', 'playwright'):
-        url = ('https://nodejs.org/dist/index.json' if name == 'node'
-               else 'https://registry.npmjs.org/playwright/latest')
-        data = json.loads(subprocess.check_output([*curl, url]))
+def versions(staged):
+    lock = json.loads(read('tool/dependencies.json', staged))
+    lint = json.loads(read('odin-lint.lock.json', staged))
+    bootstrap = read('tool/odin-path', staged)
+    if hashlib.sha256(bootstrap).hexdigest() != lock['odin']['bootstrap_sha256']:
+        raise ValueError('Odin bootstrap does not match the lock')
+    if f"REV = '{lock['odin']['revision']}'".encode() not in bootstrap.splitlines():
+        raise ValueError('Odin bootstrap revision does not match the lock')
+    if set(lock) != REPOSITORIES.keys() | {'node', 'emscripten'}:
+        raise ValueError('unexpected or missing dependency in tool/dependencies.json')
+    current = {}
+    for name, pin in lock.items():
+        version = current[name] = pin['version']
+        validate(version, FORMATS.get(name, VERSION), name + ' version')
+        source = lint if name == 'odin-lint' else pin
+        if name in REPOSITORIES and source['repository'] != REPOSITORIES[name]:
+            raise ValueError(f'unexpected {name} repository')
+        if name != 'node':
+            validate(source['revision'], '[0-9a-f]{40}', name + ' revision')
+        if name == 'odin-lint':
+            validate(pin['runner_sha256'], '[0-9a-f]{64}', 'runner hash')
+            continue
         if name == 'node':
-            return next(item['version'][1:] for item in data if re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', item['version']))
-        return data['version']
+            base = f'https://nodejs.org/dist/v{version}/node-v{version}'
+            urls = {'darwin-arm64': base + '-darwin-arm64.tar.gz', 'linux-x64': base + '-linux-x64.tar.xz'}
+        elif name == 'emscripten':
+            base = 'https://storage.googleapis.com/webassembly/emscripten-releases-builds'
+            urls = {platform: f"{base}/{host}/{pin['revision']}/wasm-binaries{suffix}.tar.xz"
+                    for platform, host, suffix in [('darwin-arm64', 'mac', '-arm64'), ('linux-x64', 'linux', '')]}
+        elif name == 'odin':
+            urls = {'linux-x64': f"https://github.com/{pin['repository']}/releases/download/{version}/odin-linux-amd64-{version}.tar.gz"}
+        elif name == 'odin-ui':
+            urls = {'source': f"https://github.com/{pin['repository']}/releases/download/v{version}/odin_ui-v{version}.zip"}
+        else:
+            urls = {'source': f"https://codeload.github.com/{pin['repository']}/tar.gz/{pin['revision']}"}
+        archives = {'source': pin} if 'source' in urls else pin['archives']
+        if 'source' in urls and 'archives' in pin:
+            raise ValueError(f'unexpected platform overrides for {name}')
+        if not isinstance(archives, dict) or archives.keys() != urls.keys():
+            raise ValueError(f'incorrect {name} platforms')
+        for platform, archive in archives.items():
+            validate(archive['sha256'], '[0-9a-f]{64}', name + ' digest')
+            if archive['url'] != urls[platform]:
+                raise ValueError(f'{name} URL does not match {platform} pin')
+    current['playwright'] = npm_version(staged)
+    formulae = lock['odin'].get('homebrew')
+    if not isinstance(formulae, dict) or formulae.keys() != set(FORMULAE):
+        raise ValueError('expected Homebrew llvm and lld pins')
+    for name in FORMULAE:
+        pin = formulae[name]
+        current[name] = formula_version(name, pin['version'], pin['revision'])
+        prefix = 'Homebrew LLD ' if name == 'lld' else ''
+        if f"({name.upper()}, '{prefix}{pin['version']}')".encode() not in bootstrap:
+            raise ValueError(f'{name} version does not match the Odin bootstrap')
+    return current, lock['emscripten']['revision']
+
+
+def latest(name, pinned, sdk_revision):
+    curl = ['curl', '-qfsSL', '--proto', '=https', '--max-time', '30']
+    if name in FORMULAE:
+        url = f'https://formulae.brew.sh/api/formula/{name}.json'
+        formula = json.loads(subprocess.check_output([*curl, url]))
+        if 'name' in formula and formula['name'] != name:
+            raise ValueError(f'unexpected formula for {name}')
+        return formula_version(name, formula['versions']['stable'], formula['revision'])
+    if name == 'node':
+        data = json.loads(subprocess.check_output([*curl, 'https://nodejs.org/dist/index.json']))
+        return max((row['version'][1:] for row in data if re.fullmatch('v' + VERSION, row['version'])),
+                   key=lambda value: tuple(map(int, value.split('.'))))
+    if name == 'playwright':
+        return json.loads(subprocess.check_output([*curl, 'https://registry.npmjs.org/playwright/latest']))['version']
     if name == 'emscripten':
         url = 'https://raw.githubusercontent.com/emscripten-core/emsdk/main/emscripten-releases-tags.json'
         manifest = json.loads(subprocess.check_output([*curl, url]))
-        if manifest['releases'][LOCK[name]['version']] != LOCK[name]['revision']:
+        if manifest['releases'][pinned] != sdk_revision:
             raise ValueError('Emscripten SDK revision no longer matches the release')
         return manifest['aliases']['latest']
-    repository = lint_repository if name == 'odin-lint' else LOCK[name]['repository']
-    url = f'https://github.com/{repository}/releases/'
-    final = subprocess.check_output([*curl, '-o', '/dev/null', '-w', '%{url_effective}', url + 'latest'], text=True)
-    if '/releases/tag/' not in final:
-        raise ValueError(f'no release for {name}')
-    return final.rsplit('/', 1)[1].lstrip('v')
+    url = f'https://github.com/{REPOSITORIES[name]}/releases/'
+    final = subprocess.check_output([*curl, '-o', os.devnull, '-w', '%{url_effective}', url + 'latest'], text=True)
+    if not final.startswith(url + 'tag/'):
+        raise ValueError('no published release tag')
+    return final.removeprefix(url + 'tag/').removeprefix('v')
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--offline', action='store_true')
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--local', metavar='NAME=PATH', action='append', default=[])
+    parser.add_argument('--offline', action='store_true', help='skip published release discovery')
+    parser.add_argument('--staged', action='store_true', help='validate only Git index inputs (requires --offline)')
     args = parser.parse_args()
-    current, repository = versions()
+    if args.staged and (not args.offline or args.local):
+        parser.error('--staged requires --offline and no local overrides')
+    if not args.staged:
+        sys.dont_write_bytecode = True
+        from local_deps import select
+        select([arg for pair in args.local for arg in ('--local', pair)], audit=True)
+        sys.stdout.flush()
+    current, sdk_revision = versions(args.staged)
+    if args.staged:
+        return 0
+    failed = False
     for name, pinned in current.items():
-        available = '' if args.offline else latest(name, repository)
-        print(f'{name}: pinned {pinned}' + (f', latest {available}' if available else ''))
+        label = f'Homebrew {name}' if name in FORMULAE else name
+        line = f'{label}: pinned {pinned}'
+        if not args.offline:
+            try:
+                release = latest(name, pinned, sdk_revision)
+                if name in FORMULAE:
+                    line += f', latest stable {release}'
+                    line += (' (match)' if release == pinned else
+                             ' (held for coordinated Odin rebuild and instrumentation verification)')
+                else:
+                    validate(release, FORMATS.get(name, VERSION), name + ' release')
+                    line += f', latest release {release}'
+                    if release != pinned:
+                        line += ' (different version, compatibility not checked)'
+            except ERRORS as error:
+                failed = True
+                line += f', lookup failed: {error}'
+        print(line, flush=True)
+    return int(failed)
 
 
 if __name__ == '__main__':
     try:
-        main()
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(main())
+    except ERRORS as error:
         sys.exit(f'Dependency check failed: {error}')

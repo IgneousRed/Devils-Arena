@@ -110,34 +110,18 @@ class DevelopmentTest(unittest.TestCase):
         code.write_text('package main\n')
         self.assertNotEqual(dev.fingerprint(), before)
 
-    def test_root_license_changes_trigger_builds(self):
-        license = self.root / 'LICENSE'
-        license.write_text('original license')
-        cache = {}
-        before = dev.fingerprint(cache)
-        license.write_text('updated license')
-        self.assertNotEqual(dev.fingerprint(cache), before)
-        self.assertEqual(dev.fingerprint(cache), dev.fingerprint())
-
-    def test_dependency_lock_changes_trigger_builds(self):
-        recipe = self.root / 'tool/dependencies.json'
-        recipe.parent.mkdir()
-        recipe.write_text('original build recipe')
-        cache = {}
-        before = dev.fingerprint(cache)
-        recipe.write_text('updated build recipe')
-        self.assertNotEqual(dev.fingerprint(cache), before)
-        self.assertEqual(dev.fingerprint(cache), dev.fingerprint())
-
-    def test_generated_ui_changes_trigger_builds(self):
-        source = self.root / '.local/vendor/odin_ui/raylib/raylib.odin'
-        source.parent.mkdir(parents=True)
-        source.write_text('original UI source')
-        cache = {}
-        before = dev.fingerprint(cache)
-        source.write_text('updated UI source')
-        self.assertNotEqual(dev.fingerprint(cache), before)
-        self.assertEqual(dev.fingerprint(cache), dev.fingerprint())
+    def test_build_inputs_invalidate_the_cached_fingerprint(self):
+        for name in ('LICENSE', 'odin-lint.lock.json', 'tool/dependencies.json',
+                     dev.UI_COLLECTION + '/raylib/raylib.odin'):
+            with self.subTest(path=name):
+                source = self.root / name
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text('before')
+                cache = {}
+                before = dev.fingerprint(cache)
+                source.write_text('after')
+                self.assertNotEqual(dev.fingerprint(cache), before)
+                self.assertEqual(dev.fingerprint(cache), dev.fingerprint())
 
     def test_publication_failure_retains_current_and_completed_builds(self):
         for operation in ('write_text', 'replace'):

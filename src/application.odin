@@ -120,6 +120,9 @@ damage_feedback: views.Damage_Feedback
 
 // ---------------- File ----------------
 
+// The picker keeps the saved offset while a second scroll region is visible.
+picker_panel_scroll: f32
+
 @(rodata)
 NOTICE_TEXT := [state.Notice]string{
 	.None = "",
@@ -159,7 +162,7 @@ tick_accumulator: f64
 Frame :: struct {
 	layout: imui.UI,
 	buttons: [dynamic]Button,
-	body: int,
+	panel, picker: int,
 	arena: int,
 	health: [catalog.COMBATANT_COUNT]int,
 }
@@ -180,6 +183,7 @@ Spell_Binding :: struct {key: state.Input_Key, label: string}
 init_game :: proc() {
 	damage_feedback = {}
 	open_panel = .None
+	picker_panel_scroll = 0
 	rl.SetConfigFlags({.MSAA_4X_HINT, .WINDOW_RESIZABLE})
 	rl.InitWindow(INITIAL_WIDTH, INITIAL_HEIGHT, catalog.GAME_TITLE)
 	rl.SetExitKey(.KEY_NULL)
@@ -236,6 +240,7 @@ update_game :: proc(sample: state.Frame_Input, storage_input: state.Storage_Resu
 		}
 	}
 	command: state.Command
+	previous_panel_scroll := picker_panel_scroll
 	shortcut_modifier := sample.keys & {.Left_Control, .Right_Control, .Left_Super, .Right_Super, .Left_Alt, .Right_Alt} != {}
 	if !shortcut_modifier {
 		if sample.save_pressed {command = {kind = .Save}}
@@ -245,15 +250,22 @@ update_game :: proc(sample: state.Frame_Input, storage_input: state.Storage_Resu
 		command = {}
 		for button in frame.buttons {
 			if imui.contains(&frame.layout, button.node, mouse) {
-				if button.toggle {open_panel = .None if open_panel == button.panel else button.panel}
-				else {command = button.command}
+				if button.toggle {
+					open_panel = .None if open_panel == button.panel else button.panel
+					picker_panel_scroll = 0
+				} else {command = button.command}
 				break
 			}
 		}
 	}
-	if command.kind == .None && scroll_delta != 0 && frame.body >= 0 {
-		maximum := frame.layout.nodes[frame.body].max_scroll
-		command = {kind = .Scroll, scroll = clamp(min(tx.data.ui.scroll, maximum) + scroll_delta, 0, maximum)}
+	if command.kind == .None && scroll_delta != 0 {
+		over_panel := imui.contains(&frame.layout, frame.panel, mouse)
+		if over_panel || imui.contains(&frame.layout, frame.picker, mouse) {
+			node := &frame.layout.nodes[frame.panel if over_panel else frame.picker]
+			offset := clamp(min(node.style.scroll_offset, node.max_scroll) + scroll_delta, 0, node.max_scroll)
+			if over_panel && frame.picker >= 0 {picker_panel_scroll = offset}
+			else {command = {kind = .Scroll, scroll = offset}}
+		}
 	}
 	if command.kind != .None {
 		if effects.execute(command, &storage, replay) {
@@ -282,7 +294,9 @@ update_game :: proc(sample: state.Frame_Input, storage_input: state.Storage_Resu
 	if engine.begin().data.facts.battle.phase != .Active {for &lava in damage_feedback.lava {lava.active = false}}
 	if !draw {return}
 	tx = engine.begin()
-	if tx.revision != composed_revision || sample.left_pressed {compose(&frame, tx.data, width, height)}
+	if tx.revision != composed_revision || sample.left_pressed || previous_panel_scroll != picker_panel_scroll {
+		compose(&frame, tx.data, width, height)
+	}
 	rl.BeginDrawing()
 	rl.ClearBackground(BACKGROUND)
 	gl.PushMatrix()
@@ -383,7 +397,7 @@ update_game :: proc(sample: state.Frame_Input, storage_input: state.Storage_Resu
 @(private = "package")
 compose :: proc(frame: ^Frame, data: state.Store, width, height: f32) {
 	frame.buttons = make([dynamic]Button, context.temp_allocator)
-	frame.arena, frame.body = -1, -1
+	frame.arena, frame.panel, frame.picker = -1, -1, -1
 	facts := data.facts
 	picking := facts.battle.phase == .Picking
 	available := max(1, width - PADDING * 2)
@@ -399,9 +413,9 @@ compose :: proc(frame: ^Frame, data: state.Store, width, height: f32) {
 	if width >= 600 {imui.close(&frame.layout)}
 	if data.notice != .None {imui.paragraph(&frame.layout, app_font, NOTICE_TEXT[data.notice], TEXT_SIZE, INK)}
 	if open_panel != .None {
-		frame.body = imui.column(&frame.layout, {width = imui.grow(), height = imui.fixed(min(300, height * 0.4)),
+		frame.panel = imui.column(&frame.layout, {width = imui.grow(), height = imui.fixed(min(300, height * 0.4)),
 			gap = GAP, padding = {GAP, GAP, GAP, GAP}, background = PANEL,
-			scroll = true, scroll_offset = data.ui.scroll, scroll_color = MUTED})
+			scroll = true, scroll_offset = picker_panel_scroll if picking else data.ui.scroll, scroll_color = MUTED})
 		switch open_panel {
 		case .None:
 		case .Menu:
@@ -455,9 +469,8 @@ compose :: proc(frame: ^Frame, data: state.Store, width, height: f32) {
 	if picking {
 		imui.paragraph(&frame.layout, app_font, "Choose your spells", TITLE_SIZE, INK)
 		imui.paragraph(&frame.layout, app_font, "Pick any or all five spells. WASD moves / Mouse aims / Hold spell keys to cast.", TEXT_SIZE, MUTED)
-		picker := imui.column(&frame.layout, {width = imui.grow(), height = imui.grow(), gap = GAP,
+		frame.picker = imui.column(&frame.layout, {width = imui.grow(), height = imui.grow(), gap = GAP,
 			scroll = true, scroll_offset = data.ui.scroll, scroll_color = MUTED})
-		if open_panel == .None {frame.body = picker}
 		columns := max(1, min(3, int((available + GAP) / (PICKER_CARD_WIDTH + GAP))))
 		card_width := (available - f32(columns - 1) * GAP) / f32(columns)
 		selected := 0

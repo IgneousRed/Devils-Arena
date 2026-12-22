@@ -119,7 +119,12 @@
       if (!preserve()) return;
       sessionStorage.setItem(PENDING, JSON.stringify({from:version, to:status.version}));
       switching = true;
-      location.replace(`/${status.version}/`);
+      try {location.replace(`/${status.version}/`);}
+      catch (error) {
+        switching = false;
+        sessionStorage.removeItem(PENDING);
+        throw error;
+      }
     } catch (error) {show(`Live reload paused: ${error}. Current game retained.`);}
     finally {if (!switching) setTimeout(poll, POLL_INTERVAL_MS);}
   }

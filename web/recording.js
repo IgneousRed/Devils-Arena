@@ -26,11 +26,14 @@
     new Uint8Array(exports.memory.buffer, exports.web_recording_buffer(), bytes.length).set(bytes);
     if (!exports.web_recording_apply(bytes.length, draw ? 1 : 0)) throw new Error('Invalid recording event');
   }
+  function checkBuild(first) {
+    if (first?.format !== 1 || !/^[a-f0-9]{64}$/.test(header.build) || first.build !== header.build) throw new Error('Recording belongs to a different application version');
+  }
   function parse(text) {
     if (encoder.encode(text).length > MAX_BYTES) throw new Error('Recording exceeds 64 MiB');
     const records = text.trimEnd().split('\n').map(line => JSON.parse(line));
     const first = records.shift(), end = records.pop();
-    if (first?.format !== 1 || !/^[a-f0-9]{64}$/.test(header.build) || first.build !== header.build) throw new Error('Recording belongs to a different application version');
+    checkBuild(first);
     if (!first.initial || !end?.final) throw new Error('Recording is incomplete');
     for (const event of records) {
       if (![0, 1, 2].includes(event.kind)) throw new Error('Unknown recording event');
@@ -42,11 +45,13 @@
     try {await Promise.race([ready, new Promise((_, reject) => {timer = setTimeout(() => reject(new Error(`Replay player did not start: ${document.getElementById('status').textContent}`)), STARTUP_TIMEOUT_MS);})]);}
     finally {clearTimeout(timer);}
   }
-  async function run(text, animate) {
+  async function run(recording, animate) {
     await waitReady();
     if (!replayMode) throw new Error('Playback requires an isolated player');
     if (disposed) throw new Error('Replay closed');
-    const {first, events, end} = parse(text);
+    // The same-origin player shares parsed events, but may have loaded a different build.
+    const {first, events, end} = typeof recording === 'string' ? parse(recording) : recording;
+    checkBuild(first);
     apply({kind:1, frame:{width:1,height:1,pixel_ratio:1,scroll:0,mouse_x:0,mouse_y:0,seconds:0,focused:false,left_pressed:false,save_pressed:false,load_pressed:false,close:false,keys:0}, storage:{bytes:[],read_ok:false,write_ok:false}, data:Array.from(encoder.encode(JSON.stringify(first.initial)))});
     let frames = 0;
     for (let index = 0; index < events.length; index++) {
@@ -76,8 +81,8 @@
   }
   async function playback(text, animate) {
     await waitReady();
-    const recording = parse(text); // Reject other versions before pausing or allocating a player.
     if (playing) throw new Error('A recording is already playing');
+    const recording = parse(text); // Reject other versions before pausing or allocating a player.
     playing = true;
     const overlay = document.createElement('div');
     overlay.style.cssText = animate ? 'position:fixed;inset:0;background:#131016;z-index:30;display:flex;flex-direction:column' : 'position:fixed;left:-20000px;top:0;width:960px;height:800px;pointer-events:none';
@@ -108,7 +113,7 @@
         player.src = `${location.pathname}?replay`;
       }).then(() => player.contentWindow.devilRecording.ready)]);}
       finally {clearTimeout(startupTimer);}
-      const result = await Promise.race([cancellation, player.contentWindow.devilRecording.run(text, animate)]);
+      const result = await Promise.race([cancellation, player.contentWindow.devilRecording.run(recording, animate)]);
       message.textContent = `Replay matched: ${result.frames} frames.`;
       return result;
     } catch (failure) {

@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
 import os
+import subprocess
 import sys
 from dependencies import ROOT, linter
+from local_deps import lint_binary, select
 
+try:
+    source = select([]).get('odin-lint')
+    if source:
+        binary = lint_binary(source)
+        status = subprocess.run([binary, *sys.argv[1:]]).returncode
+        sys.exit(status if status in (0, 1) else 2)
+except (KeyError, OSError, RuntimeError, TypeError, ValueError, subprocess.CalledProcessError) as error:
+    print(f'Local odin-lint setup failed: {error}', file=sys.stderr)
+    sys.exit(2)
 os.execv(sys.executable, [sys.executable, str(linter()), str(ROOT / 'odin-lint.lock.json'), *sys.argv[1:]])

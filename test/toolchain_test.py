@@ -74,7 +74,8 @@ class ToolchainTest(unittest.TestCase):
             compiler = root / 'compiler'
             compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
             compiler.chmod(0o755)
-            environment = dict(os.environ, ODIN=str(compiler), ODIN_THREAD_COUNT='1')
+            environment = dict(os.environ, ODIN=str(compiler), ODIN_THREAD_COUNT='1',
+                               ODIN_UI_COLLECTION='.local/vendor/odin_ui')
             def invoke(*flags, env=environment):
                 return subprocess.run(['sh', str(root / 'tool/odin-ui.sh'), 'check', 'src', '-vet', *flags],
                                       cwd=root, env=env, capture_output=True, text=True)

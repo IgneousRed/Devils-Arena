@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit the Git index (default) or an exact revision before public publication.
+"""Audit the Git index (default) or a revision and its ancestry before public publication.
 
 This is a conservative accidental-disclosure guard, not a secret-scanner guarantee.
 It prints paths and categories, never matching secret values. No files are changed.
@@ -14,12 +14,61 @@ import tempfile
 
 RESERVED = {'.private', '.local', '.work', '.vendor', '.tmp', '.deps', '.env',
             '.DS_Store', '__pycache__', '.venv', 'node_modules', '.ssh', '.aws', '.gnupg'}
-LEGACY_ROOTS = {'docs', 'tests', 'scripts', 'notes', 'todo', 'rework',
-                'design', 'reworks', 'experiment', 'experiments',
-                'GameDocument.md', 'TODO.md', 'REWORKS.md'}
+PUBLIC_FILES = {
+    '.gitattributes', '.gitignore', '.githooks/pre-commit', '.githooks/pre-push',
+    'AGENTS.md', 'ARCHITECTURE.md', 'README.md', 'LICENSE', 'VERSION',
+    'odin-fuzz.json', 'odin-lint.lock.json', 'ols.json',
+    'doc/gameplay.md', 'doc/dependencies.md', 'doc/license/bootstrap-LICENSE',
+    'tool/dev', 'tool/odin-lint', 'tool/odin-path', 'tool/check-deps', 'tool/check-publication',
+    'tool/dependencies.json', 'tool/package.json', 'tool/package-lock.json', 'tool/publication-denylist.json',
+}
+PUBLIC_PATH = re.compile(
+    r'(?:src|app|tool/schema)/[\w/-]+\.odin|web/[\w-]+\.(?:js|html)|'
+    r'asset/(?:README\.md|[\w-]+\.ttf|licenses/[\w-]+\.txt|(?:icons/)?[\w-]+\.png)|'
+    r'(?:script|tool)/[\w-]+\.(?:py|sh)|test/(?:[\w-]+\.(?:py|mjs|odin)|fixtures/(?:README\.md|[\w-]+\.json))')
+# Earlier releases used Nix and plural source directories.
+NIX_PATH = re.compile(
+    r'flake\.(?:lock|nix)|nix-project-dev\.lock\.json|doc/license/nix-deps-LICENSE|'
+    r'nix/(?:[\w./-]+\.(?:nix|patch|py|json)|source-files|llvm23/(?:README\.md|SHA256SUMS|upstream/COPYING))|'
+    r'vendor/(?:MANIFEST\.md|nix-project-dev/LICENSE|odin_ui/(?:LICENSE|MIGRATING\.md|README\.md|VERSION|\w+/\w+\.odin))|'
+    r'(?:scripts?|tool)/retain-nix-environment|scripts/(?:dev|check-deps|publication-denylist\.json|schema/\w+\.odin)')
+
+
+def allowed(path, legacy):
+    if legacy:
+        if NIX_PATH.fullmatch(path):
+            return True
+        path = re.sub(r'^(app|asset|doc|test|script|tool)s/', r'\1/', path)
+    return path in PUBLIC_FILES or PUBLIC_PATH.fullmatch(path)
+
+
 SECRET = re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|'
                     rb'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|'
-                    rb'AKIA[0-9A-Z]{16}')
+                    rb'AKIA[0-9A-Z]{16}|sk-(?:proj-)?[A-Za-z0-9_-]{32,}|'
+                    rb'https?://[^/\s:@]+:[^/\s@]+@')
+# Allow portable examples and shared system directories, not account-specific paths.
+PERSONAL_PATH = re.compile(
+    rb'(?:/Users/|/home/)(?!(?:me|example|public|shared|user)/)[\w.-]+/'
+    rb'|(?:~|\$(?:HOME|\{HOME\}))/\.(?:agents|codex|claude|t3|local/bin)/', re.I)
+WORKFLOW = re.compile(
+    rb'\.private(?:/|\\+)[\w.]|\b(?:read|consult|see|follow)\s+[`"\x27]*\.private/'
+    rb'|\.private/[`"\x27]?\s+is\b|\bprivate\s+(?:companion|records publish)'
+    rb'|\b(?:personal|installed)\s+skills?\b|\b(?:read|use)\s+[^\n]{0,60}\bSKILL\.md\b'
+    rb'|\b(?:delegate|route|assign)\s+[^\n]{0,64}\b(?:agent|model|triage)\b'
+    rb'|\b(?:sub-?agent|agent\s+routing|standing\s+permissions?|reasoning\s+effort)\b'
+    rb'|\bonly [^\n]{1,64} may (?:inspect|reproduce) (?:actual )?(?:fuzz )?findings\b'
+    rb'|\b(?:review only\s+unreviewed|approved\s+companion remote)\b', re.I)
+
+
+def check_content(path, data, errors):
+    if SECRET.search(data):
+        errors.append(path + ': possible secret')
+    normalized = data.replace(b'\\', b'/').replace(b'//', b'/')
+    if PERSONAL_PATH.search(normalized):
+        errors.append(path + ': personal machine path')
+    if WORKFLOW.search(data):
+        errors.append(path + ': private guidance or workflow')
+
 
 
 def git(root, *arguments):
@@ -27,17 +76,17 @@ def git(root, *arguments):
                                     *arguments], stderr=subprocess.PIPE)
 
 
-def read_blob(batch, oid):
+def read_object(batch, oid, kind):
     # One request at a time bounds memory to the largest blob and avoids pipe deadlocks.
     batch.stdin.write(oid + b'\n')
     batch.stdin.flush()
     header = batch.stdout.readline().split()
-    if len(header) != 3 or header[:2] != [oid, b'blob']:
-        raise ValueError('missing or invalid Git blob ' + oid.decode())
+    if len(header) != 3 or header[:2] != [oid, kind]:
+        raise ValueError('missing or invalid Git object ' + oid.decode())
     size = int(header[2])
     data = batch.stdout.read(size)
     if len(data) != size or batch.stdout.read(1) != b'\n':
-        raise ValueError('incomplete Git blob ' + oid.decode())
+        raise ValueError('incomplete Git object ' + oid.decode())
     return data
 
 
@@ -98,59 +147,80 @@ def unsafe_link(path, links):
     return False
 
 
-def audit(root, revision=None):
-    if revision is not None:
-        commit = git(root, 'rev-parse', '--verify', '--end-of-options', revision + '^{commit}').decode().strip()
+def check_tree(root, commit, batch, seen, rules, errors):
+    if commit:
         entries = git(root, 'ls-tree', '-rz', commit).split(b'\0')
     else:
         entries = git(root, 'ls-files', '--stage', '-z').split(b'\0')
-    errors = []
+    legacy = commit and any(row.endswith(b'\tflake.nix') for row in entries) and not any(
+        row.endswith(b'\ttool/check-publication') for row in entries)
     paths = set()
     metadata = {}
     links = {}
-    with subprocess.Popen(['git', '--no-replace-objects', '-C', str(root), 'cat-file', '--batch'],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as batch:
-        for entry in filter(None, entries):
-            fields, raw_path = entry.split(b'\t', 1)
-            if revision is not None:
-                mode, stage_or_type, oid = fields.split()
-            else:
-                mode, oid, stage_or_type = fields.split()
-            path = raw_path.decode('utf-8', errors='surrogateescape')
-            parts = PurePosixPath(path).parts
-            paths.add(path)
-            if (any(part in RESERVED for part in parts) or parts[0] in LEGACY_ROOTS
-                    or any(part.startswith('.env.') and not part.endswith(('.example', '.sample', '.template'))
-                           for part in parts)
-                    or any(part.lower() in {'credentials.json', 'id_rsa', 'id_ed25519', '.netrc'} for part in parts)):
-                errors.append(path + ': reserved/private/local or unclassified path')
-                continue
-            if revision is None and stage_or_type != b'0':
-                errors.append(path + ': unresolved index entry')
-                continue
-            if mode == b'160000':
-                errors.append(path + ': gitlink requires explicit publication review')
-                continue
-            data = read_blob(batch, oid)
-            if SECRET.search(data):
-                errors.append(path + ': possible secret')
+    for entry in filter(None, entries):
+        fields, raw_path = entry.split(b'\t', 1)
+        if commit:
+            mode, stage_or_type, oid = fields.split()
+        else:
+            mode, oid, stage_or_type = fields.split()
+        path = raw_path.decode('utf-8', errors='surrogateescape')
+        parts = PurePosixPath(path).parts
+        paths.add(path)
+        if (not allowed(path, legacy) or any(part in RESERVED for part in parts)
+                or any(part.lower() in {'credentials.json', 'id_rsa', 'id_ed25519', '.netrc'} for part in parts)):
+            errors.append(path + ': reserved/private/local or unclassified path')
+            continue
+        if not commit and stage_or_type != b'0':
+            errors.append(path + ': unresolved index entry')
+            continue
+        if mode == b'160000':
+            errors.append(path + ': gitlink requires explicit publication review')
+            continue
+        if oid in seen and mode != b'120000' and path not in ('.gitignore', '.gitattributes'):
+            continue
+        data = read_object(batch, oid, b'blob')
+        seen.add(oid)
+        check_content(path, data, errors)
+        if mode == b'120000':
+            links[PurePosixPath(path)] = PurePosixPath(data.decode('utf-8', errors='surrogateescape'))
+        if path in ('.gitignore', '.gitattributes'):
             if mode == b'120000':
-                links[PurePosixPath(path)] = PurePosixPath(data.decode('utf-8', errors='surrogateescape'))
-            if path in ('.gitignore', '.gitattributes'):
-                if mode == b'120000':
-                    errors.append(path + ': Git rules must be regular files')
-                else:
-                    metadata[path] = data
-    if batch.returncode:
-        raise ValueError('Git blob reader failed')
+                errors.append(path + ': Git rules must be regular files')
+            else:
+                metadata[path] = data
     for path in links:
         if unsafe_link(path, links):
             errors.append(str(path) + ': symlink escapes public source or exceeds traversal limit')
     for required in ('LICENSE', 'AGENTS.md', '.gitignore', '.gitattributes'):
         if required not in paths:
             errors.append(required + ': required public file missing')
-    if len(metadata) == 2:
+    key = tuple(sorted(metadata.items()))
+    if len(metadata) == 2 and key not in rules:
+        rules.add(key)
         check_rules(metadata, errors)
+
+
+def audit(root, revision=None):
+    errors = []
+    seen, rules = set(), set()
+    commits = [None]
+    if revision is not None:
+        oid = git(root, 'rev-parse', '--verify', '--end-of-options', revision).decode().strip()
+        commits = git(root, 'rev-list', oid).decode().splitlines()
+        if not commits or git(root, 'rev-parse', '--is-shallow-repository').strip() != b'false':
+            raise ValueError('complete project ancestry required')
+        if git(root, 'cat-file', '-t', oid).strip() == b'tag':
+            check_content('tag', git(root, 'cat-file', 'tag', oid), errors)
+    with subprocess.Popen(['git', '--no-replace-objects', '-C', str(root), 'cat-file', '--batch'],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as batch:
+        for commit in commits:
+            if commit:
+                check_content(commit, read_object(batch, commit.encode(), b'commit'), errors)
+            check_tree(root, commit, batch, seen, rules, errors)
+            if errors:
+                return errors
+    if batch.returncode:
+        raise ValueError('Git object reader failed')
     email = subprocess.run(['git', '-C', str(root), 'config', '--show-scope', '-z', '--get-all', 'user.email'],
                            capture_output=True)
     if email.returncode != 1:
@@ -165,7 +235,7 @@ def main():
     parser.add_argument('project', nargs='?', type=Path, default=Path.cwd())
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument('--staged', action='store_true', help='check index (the default)')
-    choice.add_argument('--revision', help='check a commit tree instead of the index')
+    choice.add_argument('--revision', help='check a revision and its history instead of the index')
     args = parser.parse_args()
     root = Path(os.fsdecode(git(args.project, 'rev-parse', '--show-toplevel').removesuffix(b'\n')))
     errors = audit(root, args.revision)

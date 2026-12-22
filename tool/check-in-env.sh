@@ -14,7 +14,7 @@ WEB_OUTPUT=.work/build/debug-check ./tool/build.sh debug
 WEB_OUTPUT=.work/build/release-check ./tool/build.sh
 . ./tool/emscripten.sh
 for script in web/*.js test/*.mjs; do node --check "$script"; done
-node --test test/web_test.mjs
+node --test test/web_test.mjs test/host_test.mjs
 if [ "${1:-}" = browser ]; then ./script/browser.sh test/browser.mjs; fi
 # Run lint last so existing non-lint checks also run when shared policies find debt.
 ./tool/lint.sh

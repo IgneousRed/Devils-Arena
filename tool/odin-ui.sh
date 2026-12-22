@@ -17,7 +17,7 @@ if [ "${1:-}" = --compiler ]; then
     exit 0
 fi
 python3 "$project/tool/prepare_dependencies.py"
-ui="$project/.local/vendor/odin_ui"
+ui="$project/${ODIN_UI_COLLECTION:-.local/vendor/odin_ui}"
 if [ ! -f "$ui/raylib/raylib.odin" ]; then
     echo "Locked Odin UI dependency view is missing: $ui" >&2
     exit 1

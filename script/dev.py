@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import threading
 import uuid
@@ -18,7 +19,9 @@ BUILDS = ROOT / '.work/build/dev/builds'
 CURRENT = BUILDS.parent / 'current'
 POLL_SECONDS = 0.3
 DEBOUNCE_SECONDS = 0.5
-WATCH_ROOTS = ('src', 'app', 'web', 'asset', 'tool', 'script', 'odin-lint.lock.json', '.local/vendor/odin_ui', 'LICENSE')
+UI_COLLECTION = os.environ.get('ODIN_UI_COLLECTION', '.local/vendor/odin_ui')
+WATCH_ROOTS = ('src', 'app', 'web', 'asset', 'tool', 'script',
+               'odin-lint.lock.json', UI_COLLECTION, 'LICENSE')
 RUNTIME_ASSETS = ('index.html', 'game.js', 'game.wasm', 'odin.js', 'dev.js', 'recording.js')
 ASSETS = (*RUNTIME_ASSETS, 'LICENSE.txt', 'RAYLIB-LICENSE.txt', 'FONT-LICENSE.txt', 'ODIN-UI-LICENSE.txt')
 
@@ -32,15 +35,16 @@ def fingerprint(cache=None):
     current = {}
     for folder in WATCH_ROOTS:
         root = ROOT / folder
-        paths = [root] if root.is_file() else root.rglob('*')
+        single = root.is_file()
+        paths = [root] if single else root.rglob('*')
         for path in sorted(paths):
-            relative = path.relative_to(ROOT)
-            local = path.relative_to(root if root.is_dir() else root.parent)
-            if not path.is_file() or any(part.startswith('.') or part == '__pycache__' for part in local.parts):
+            if not single and any(part.startswith('.') or part == '__pycache__' for part in path.relative_to(root).parts):
                 continue
             try:
-                stat = path.stat()
-                identity = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
+                info = path.stat()
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                identity = (info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino)
                 previous = cache.get(path) if cache is not None else None
                 if previous and previous[0] == identity:
                     content_hash = previous[1]
@@ -48,7 +52,7 @@ def fingerprint(cache=None):
                     content_hash = hashlib.sha256(path.read_bytes()).digest()
             except FileNotFoundError:
                 continue
-            digest.update(str(relative).encode())
+            digest.update(str(path.relative_to(ROOT)).encode())
             digest.update(content_hash)
             current[path] = (identity, content_hash)
     if cache is not None:
@@ -129,12 +133,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def send_bytes(self, data, content_type):
+    def send_metadata(self, content_type, size):
         self.send_response(200)
         self.send_header('Content-Type', content_type)
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Content-Length', str(size))
         self.end_headers()
+
+    def send_bytes(self, data, content_type):
+        self.send_metadata(content_type, len(data))
         if self.command != 'HEAD':
             self.wfile.write(data)
 
@@ -176,7 +183,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
                 return
-            self.send_bytes(file.read_bytes(), self.guess_type(str(file)))
+            with file.open('rb') as artifact:
+                self.send_metadata(self.guess_type(str(file)), os.fstat(artifact.fileno()).st_size)
+                if self.command != 'HEAD':
+                    self.copyfile(artifact, self.wfile)
 
 
 def main():

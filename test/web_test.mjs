@@ -108,7 +108,8 @@ function recovery(snapshot, archives = [], rejectArchive = false) {
   };
   runInNewContext(source, context);
   return {
-    values, events, documentEvents, timers, navigations, banner, document:context.document, storage:context.sessionStorage, exports, api:context.window.devilDev,
+    values, events, documentEvents, timers, navigations, banner, location:context.location,
+    document:context.document, storage:context.sessionStorage, exports, api:context.window.devilDev,
     setSnapshot(data) {live = JSON.stringify(data);},
     respond(status) {statusResponse({ok:true, json:async () => status});},
   };
@@ -239,6 +240,28 @@ test('source navigation waits for a successful snapshot write and retries after 
   await new Promise(setImmediate);
   assert.deepEqual(run.navigations, [`/${'b'.repeat(32)}/`]);
   assert.deepEqual(JSON.parse(run.values.get(SNAPSHOT)), latest);
+});
+
+test('a rejected navigation keeps snapshots and source polling active', async () => {
+  const run = recovery(JSON.stringify({version:6}));
+  assert.ok(run.api.ready(run.exports));
+  assert.ok(run.api.started(run.exports));
+  const replace = run.location.replace;
+  run.location.replace = () => {throw new Error('navigation denied');};
+  const next = 'b'.repeat(32);
+  run.respond({version:next});
+  await new Promise(setImmediate);
+  assert.match(run.banner.textContent, /navigation denied/);
+  assert.equal(run.values.has('devils-due.dev.pending'), false);
+  const latest = {version:6, data:{marker:'continued playing'}};
+  run.setSnapshot(latest);
+  run.events.get('pagehide')();
+  assert.deepEqual(JSON.parse(run.values.get(SNAPSHOT)), latest);
+  run.location.replace = replace;
+  [...run.timers.values()][0]();
+  run.respond({version:next});
+  await new Promise(setImmediate);
+  assert.deepEqual(run.navigations, [`/${next}/`]);
 });
 
 test('a failed startup cannot resume when pending Wasm initialization completes', async () => {

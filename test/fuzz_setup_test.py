@@ -44,7 +44,7 @@ class FuzzSetupTest(unittest.TestCase):
 
 
 class FuzzStorageTest(unittest.TestCase):
-    def campaign(self, status):
+    def campaign(self, status, local=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -57,8 +57,11 @@ class FuzzStorageTest(unittest.TestCase):
         (root / 'AGENTS.md').write_text('synthetic public instructions')
         work, store = root / '.work/fuzz', root / '.local/fuzz'
         environment = {}
+        sources = {'odin-fuzz': root / 'local-tool'} if local else {}
 
         def explore(args, env):
+            if local:
+                self.assertTrue(Path(env['ODIN_FUZZ_SCANNER_CACHE']).is_relative_to(work))
             self.assertEqual(args[args.index('--thread-count') + 1], '1')
             self.assertEqual(args[:4], [runner.sys.executable, '-B', '/synthetic/tool', 'explore'])
             project = Path(args[4])
@@ -83,6 +86,7 @@ class FuzzStorageTest(unittest.TestCase):
             return status
 
         with patch.multiple(runner, ROOT=root, WORK=work, STORE=store), \
+                patch.object(runner.local_deps, 'select', return_value=sources), \
                 patch.object(runner, 'locked_setup', return_value=('/synthetic/tool', '/synthetic/odin', environment)), \
                 patch.object(runner.sys, 'platform', 'darwin'), \
                 patch.object(runner.sys, 'argv', ['fuzz-check', '--thread-count', '1']), \
@@ -95,9 +99,17 @@ class FuzzStorageTest(unittest.TestCase):
         self.assertEqual(len(generator_calls), 1)
         self.assertIn('-thread-count:1', generator_calls[0])
         self.assertEqual(list(work.iterdir()), [])
+        if local:
+            self.assertFalse((store / 'latest-summary.json').exists())
+            store /= 'development'
         self.assertTrue((store / 'latest-summary.json').is_file())
         self.assertEqual(next((store / 'corpus').rglob('synthetic-case')).read_bytes(), b'synthetic fixture')
         return store
+
+    def test_local_scanner_and_evidence_are_separate_from_published_checks(self):
+        store = self.campaign(0, local=True)
+        setup = json.loads((store / 'latest-setup.json').read_text())
+        self.assertEqual(setup['source'], {'local': 'local-tool'})
 
     def test_clean_campaign_keeps_corpus_not_staging(self):
         store = self.campaign(0)

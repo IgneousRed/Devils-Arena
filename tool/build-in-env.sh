@@ -39,7 +39,7 @@ cp "$("$ODIN" root)/core/sys/wasm/js/odin.js" "$stage/odin.js"
 cp web/index.html "$stage/index.html"
 cp web/recording.js "$stage/recording.js"
 cp LICENSE "$stage/LICENSE.txt"
-cp .local/vendor/odin_ui/LICENSE "$stage/ODIN-UI-LICENSE.txt"
+cp "$ODIN_UI_COLLECTION/LICENSE" "$stage/ODIN-UI-LICENSE.txt"
 cp "$RAYLIB_WEB_LICENSE" "$stage/RAYLIB-LICENSE.txt"
 cp asset/licenses/AtkinsonHyperlegibleNext-OFL.txt "$stage/FONT-LICENSE.txt"
 if [ "$development" = true ]; then

@@ -86,8 +86,13 @@ recording_lines :: proc(data: []u8) -> []string {
 valid_frame_input :: proc(input: state.Frame_Input) -> bool {
 	if input.width <= 0 || input.height <= 0 || input.pixel_ratio <= 0 || input.seconds < 0 ||
 	   input.keys - {.W, .A, .S, .D, .Q, .E, .R, .F, .Space, .Left_Control, .Right_Control, .Left_Super, .Right_Super, .Left_Alt, .Right_Alt} != {} {return false}
-	for value in ([6]f64{f64(input.pixel_ratio), f64(input.scroll), f64(input.mouse_x), f64(input.mouse_y), input.seconds, f64(input.width) / f64(input.pixel_ratio)}) {
+	for value in ([3]f64{f64(input.pixel_ratio), f64(input.scroll), input.seconds}) {
 		if math.is_nan(value) || math.is_inf(value) {return false}
+	}
+	// Match the f32 division used by the layout and pointer hit tests.
+	for physical in ([4]f32{f32(input.width), f32(input.height), input.mouse_x, input.mouse_y}) {
+		logical := physical / input.pixel_ratio
+		if math.is_nan(logical) || math.is_inf(logical) {return false}
 	}
 	return true
 }

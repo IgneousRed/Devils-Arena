@@ -65,6 +65,41 @@ class PublicationTests(unittest.TestCase):
         self.assertIn('design/draft.md: reserved/private/local', rejected.stderr)
         self.assertIn('.local/data/private.txt: reserved/private/local', rejected.stderr)
 
+    def test_only_portable_examples_and_public_files_pass(self):
+        self.write('README.md', 'Use /home/example/project or /Users/shared/project.\n')
+        self.commit()
+        self.assertEqual(self.outgoing().returncode, 0)
+        for path, content, category in [
+            ('unexpected.txt', 'fixture', 'unclassified'),
+            ('doc/notes.md', 'fixture', 'unclassified'),
+            ('README.md', '/Users/' + 'fixture/project', 'personal machine'),
+            ('README.md', 'ghp_' + 'a' * 36, 'possible secret'),
+            ('README.md', '`' + '.private' + '/` is a hidden folder', 'private guidance'),
+            ('AGENTS.md', 'Read ' + '/'.join(('.private', 'AGENTS.md')), 'private guidance'),
+            ('AGENTS.md', ' '.join(('Delegate', 'to the selected model')), 'workflow'),
+        ]:
+            with self.subTest(path=path, category=category):
+                self.write(path, content)
+                self.git('add', path)
+                result = subprocess.run([str(GUARD.with_name('check-publication')), '--staged'],
+                    cwd=self.root, env=self.environment, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(category, result.stderr)
+                self.assertNotIn(content, result.stderr)
+                self.git('reset', '-q', 'HEAD', '--', path)
+
+    def test_removed_guidance_and_tag_messages_are_checked(self):
+        pointer = '/'.join(('.private', 'AGENTS.md'))
+        self.git('tag', '-a', 'v0.1.1', '-m', pointer)
+        result = self.outgoing(local='refs/tags/v0.1.1', oid=self.git('rev-parse', 'v0.1.1'))
+        self.assertIn('tag: private guidance', result.stderr)
+        self.write('README.md', pointer)
+        self.commit()
+        self.git('rm', 'README.md')
+        self.commit()
+        result = self.outgoing()
+        self.assertIn('README.md: private guidance', result.stderr)
+
     def test_historical_private_path_is_rejected_after_tip_removal(self):
         clean = self.git('rev-parse', 'HEAD')
         for folder in ['design', 'todo', 'rework']:
@@ -75,13 +110,13 @@ class PublicationTests(unittest.TestCase):
                 self.commit()
                 result = self.outgoing()
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn('history contains reclassified', result.stderr)
+                self.assertIn(folder + '/draft.md: reserved/private/local', result.stderr)
                 self.git('reset', '--hard', clean)
 
     def test_reclassified_blob_cannot_return_under_public_name(self):
-        self.write('doc/copied.md', 'synthetic previously reclassified fixture')
+        self.write('doc/gameplay.md', 'synthetic previously reclassified fixture')
         self.commit()
-        oid = self.git('rev-parse', 'HEAD:doc/copied.md')
+        oid = self.git('rev-parse', 'HEAD:doc/gameplay.md')
         # An isolated test-owned guard uses a synthetic portable denylist.
         self.write('guard/check-outgoing.py', GUARD.read_text())
         shutil.copy(GUARD.with_name('check-publication'), self.root / 'guard')

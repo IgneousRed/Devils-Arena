@@ -15,6 +15,8 @@ def main():
     source = Path(os.environ['ODIN_UI_SOURCE'])
     if not (source / 'raylib/raylib.odin').is_file() or not (source / 'LICENSE').is_file():
         raise RuntimeError('The locked Odin UI source package is incomplete')
+    if source == ROOT / os.environ.get('ODIN_UI_COLLECTION', '.local/vendor/odin_ui'):
+        return
     parent = ROOT / '.local' / 'vendor'
     parent.mkdir(parents=True, exist_ok=True)
     target = parent / 'odin_ui'

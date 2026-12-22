@@ -2,27 +2,40 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
-import {cp, mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
+import {mkdtemp, readFile, realpath, writeFile} from 'node:fs/promises';
+import {basename, dirname, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
-const {chromium, webkit} = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 
 const selectedEngine = process.argv[2];
 if (process.argv.length > 3 || (selectedEngine && !['--engine=chromium', '--engine=webkit'].includes(selectedEngine))) {
   throw new Error('Usage: test/browser.mjs [--engine=chromium|--engine=webkit]');
 }
 
-const root = resolve('.');
-const fixture = await mkdtemp(resolve('.work/browser-'));
-for (const directory of ['src', 'app', 'tool', 'script', 'web', 'asset']) {
-  await cp(resolve(root, directory), resolve(fixture, directory), {recursive:true});
+// Only run the staged copy. Playwright inherits cwd and creates its profiles in TMPDIR.
+const fixture = await realpath('.');
+if (dirname(fixture) !== await realpath('/tmp') || !basename(fixture).startsWith('devils-arena-') ||
+    import.meta.dirname !== resolve(fixture, 'test') || process.env.TMPDIR !== fixture || process.env.PWDEBUG) {
+  throw new Error('Run ./script/browser.sh test/browser.mjs from the checkout; direct browser launch is unsafe.');
 }
-for (const file of ['LICENSE', 'AGENTS.md', 'odin-lint.lock.json']) {
-  await cp(resolve(root, file), resolve(fixture, file));
+const {chromium, webkit} = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+
+async function launch(engine) {
+  // Do not forward developer credentials, desktop session, profile or debug overrides.
+  const home = await mkdtemp(resolve(fixture, 'profile-'));
+  const options = engine === chromium
+    ? {executablePath:process.env.SIGNED_CHROMIUM, chromiumSandbox:true}
+    : {};
+  return engine.launch({
+    headless:true,
+    ...options,
+    env:{
+      HOME:home, CFFIXED_USER_HOME:home, TMPDIR:home, TEMP:home, TMP:home,
+      PATH:'/usr/bin:/bin:/usr/sbin:/sbin', LANG:'en_US.UTF-8',
+    },
+  });
 }
-await cp(resolve(root, '.local/vendor/odin_ui'), resolve(fixture, '.local/vendor/odin_ui'), {recursive:true});
-await mkdir(resolve(fixture, '.work'), {recursive:true});
+
 const server = spawn('./script/run.sh', ['--port', '0'], {
   cwd:fixture, detached:true, env:process.env,
 });
@@ -137,7 +150,7 @@ try {
   await waitFor(async () => Boolean((await status()).version), 'Initial debug build failed');
   for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
     if (selectedEngine && selectedEngine !== `--engine=${name}`) continue;
-    const browser = await engine.launch({headless:true});
+    const browser = await launch(engine);
     try {
       const context = await browser.newContext({viewport:{width:960, height:800}, deviceScaleFactor:2});
       const page = await context.newPage();
@@ -298,26 +311,50 @@ try {
         assert.deepEqual(await snapshot(page), before, 'Malformed JSON cannot terminate or change the Wasm instance');
       }
 
+      await page.setViewportSize({width:375, height:720});
+      await frames(page);
+      await click(page, 'Panel_Controls');
+      const scrollRegions = async () => {
+        const buttons = await controls(page);
+        return [buttons.find(item => item.kind === 'Panel_None'), buttons.find(item => item.kind === 'Pick')];
+      };
+      const scrollOver = async ({clip}, delta) => {
+        assert.ok(clip.height > 0 && clip.width > 0);
+        await page.mouse.move(clip.x + clip.width / 2, clip.y + clip.height / 2);
+        await page.mouse.wheel(0, delta);
+        await frames(page);
+      };
+      const [close, card] = await scrollRegions();
+      await scrollOver(close, 60);
+      const [movedClose, fixedCard] = await scrollRegions();
+      assert.ok(movedClose.rect.y < close.rect.y, 'Controls must scroll under the pointer');
+      assert.equal(fixedCard.rect.y, card.rect.y, 'Scrolling Controls must leave spell cards in place');
+      await scrollOver(card, 60);
+      const [fixedClose, movedCard] = await scrollRegions();
+      assert.equal(fixedClose.rect.y, movedClose.rect.y, 'Scrolling spells must leave Controls in place');
+      assert.ok(movedCard.rect.y < card.rect.y);
+      const pickerOffset = (await snapshot(page)).data.ui.scroll;
+      assert.ok(pickerOffset > 0);
+      await click(page, 'Panel_None');
+      assert.equal((await snapshot(page)).data.ui.scroll, pickerOffset);
+      const excess = await snapshot(page);
+      excess.data.ui.scroll = 1e6;
+      assert.ok(await restore(page, excess));
+      await frames(page);
+      const last = (await controls(page)).filter(item => item.kind === 'Pick').at(-1);
+      await scrollOver(last, -24);
+      assert.ok((await controls(page)).filter(item => item.kind === 'Pick').at(-1).rect.y > last.rect.y,
+        'The first upward scroll must move the picker even after restoring an excessive offset');
       await click(page, 'Panel_Inspector');
       const selection = (await controls(page)).filter(item => item.kind === 'Select');
       const selectedId = (await snapshot(page)).data.ui.selected;
       assert.ok(selection.every(item => item.active === (item.combatant === selectedId)), 'Control metadata agrees with highlighted combatant');
       await page.setViewportSize({width:375, height:480});
       await frames(page);
-      await page.mouse.move(180, 200);
-      await page.mouse.wheel(0, 400);
-      await frames(page);
-      assert.ok((await snapshot(page)).data.ui.scroll > 0, 'Narrow view must scroll');
-      const excess = await snapshot(page);
-      excess.data.ui.scroll = 1e6;
-      assert.ok(await restore(page, excess));
-      await frames(page);
-      const priorY = (await controls(page)).find(item => item.kind === 'Cycle_Speed').rect.y;
-      await page.mouse.move(180, 200);
-      await page.mouse.wheel(0, -24);
-      await frames(page);
-      assert.ok((await controls(page)).find(item => item.kind === 'Cycle_Speed').rect.y > priorY,
-        'The first upward scroll must move the visible content even after the viewport shrinks');
+      const speed = (await controls(page)).find(item => item.kind === 'Cycle_Speed');
+      await scrollOver(speed, 400);
+      assert.ok((await controls(page)).find(item => item.kind === 'Cycle_Speed').rect.y < speed.rect.y,
+        'The narrow inspector must scroll independently of the picker');
       await click(page, 'Select', 1, () => waitFor(
         async () => (await snapshot(page)).data.ui.selected === 1,
         'Selection did not reach combatant 1'));
@@ -558,12 +595,12 @@ try {
     const types = {'index.html':'text/html', 'game.js':'text/javascript', 'odin.js':'text/javascript', 'recording.js':'text/javascript', 'game.wasm':'application/wasm'};
     if (!Object.hasOwn(types, name)) {response.writeHead(404).end(); return;}
     try {
-      const bytes = await readFile(resolve(root, '.work/build/release-check', name));
+      const bytes = await readFile(resolve(fixture, '.work/build/release-check', name));
       response.writeHead(200, {'Content-Type':types[name]}).end(bytes);
     } catch {response.writeHead(500).end();}
   });
   await new Promise(done => release.listen(0, '127.0.0.1', done));
-  const browser = await chromium.launch({headless:true});
+  const browser = await launch(chromium);
   try {
     const page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${release.address().port}`);
@@ -611,7 +648,6 @@ try {
     await browser.close();
     await new Promise(done => release.close(done));
   }
-  console.log(`Browser fixtures and screenshots: ${fixture}`);
 } catch (error) {
   console.error(output);
   throw error;

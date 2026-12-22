@@ -369,8 +369,10 @@ recorded_boundary_values :: proc(t: ^testing.T) {
 	testing.expect(t, decoded.frame == frame && decoded.storage.read_ok && len(decoded.storage.bytes) == 5)
 	for value, index in event.storage.bytes {testing.expect(t, decoded.storage.bytes[index] == value)}
 	testing.expect(t, functions.valid_frame_input(frame))
-	for bad in ([3]state.Frame_Input{{width = 1, height = 1}, {width = 1, height = 1, pixel_ratio = 1, seconds = -1},
-		{width = 1, height = 1, pixel_ratio = 1, seconds = math.inf_f64(1)}}) {
+	for bad in ([5]state.Frame_Input{{width = 1, height = 1}, {width = 1, height = 1, pixel_ratio = 1, seconds = -1},
+		{width = 1, height = 1, pixel_ratio = 1, seconds = math.inf_f64(1)},
+		{width = 1, height = 1920, pixel_ratio = 1e-36},
+		{width = 960, height = 800, pixel_ratio = 0.5, mouse_x = max(f32)}}) {
 		testing.expect(t, !functions.valid_frame_input(bad))
 	}
 	bad_bool, _ := strings.replace_all(string(bytes), "\"read_ok\":true", "\"read_ok\":1", context.temp_allocator)

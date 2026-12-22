@@ -4,7 +4,9 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -65,7 +67,7 @@ def package(name):
     return target
 
 
-def compiler():
+def compiler_path():
     if SYSTEM == 'darwin-arm64':
         path = Path(subprocess.check_output([TOOL / 'odin-path', '--offline'], text=True).strip())
     else:
@@ -75,14 +77,23 @@ def compiler():
     pin = LOCK['odin']
     if version.split(':')[-1] not in (pin['revision'][:7], pin['revision'][:9]):
         raise RuntimeError(f'Unexpected Odin version: {version}')
-    return {'ODIN': str(path), 'ODIN_ROOT': str(path.parent), 'ODIN_UI_SOURCE': str(package('odin-ui'))}
+    return path
 
 
-def node():
-    installed = shutil.which('node')
+def compiler(ui=None):
+    path = compiler_path()
+    # A development snapshot is already an ordinary-file collection. Do not
+    # replace the published view underneath a concurrent build or debug server.
+    collection = ui.relative_to(ROOT) if ui else '.local/vendor/odin_ui'
+    return {'ODIN': str(path), 'ODIN_ROOT': str(path.parent),
+            'ODIN_UI_SOURCE': str(ui or package('odin-ui')), 'ODIN_UI_COLLECTION': str(collection)}
+
+
+def node(*, cwd=None, env=None):
+    installed = shutil.which('node', path=env['PATH'] if env else None)
     if installed and not Path(installed).resolve().is_relative_to('/nix/store'):
         result = subprocess.run([installed, '-p', 'JSON.stringify([process.versions.node, process.execPath])'],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, cwd=cwd, env=env)
         if result.returncode == 0:
             version, path = json.loads(result.stdout)
             if version == LOCK['node']['version'] and not Path(path).resolve().is_relative_to('/nix/store'):
@@ -94,7 +105,7 @@ def linter():
     lock = json.loads((ROOT / 'odin-lint.lock.json').read_text())
     revision = lock['revision']
     digest = LOCK['odin-lint']['runner_sha256']
-    directory = Path.home() / '.local/share/devils-arena'
+    directory = ARCHIVES.parent
     path = directory / ('run-odin-lint-' + digest + '.py')
     if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
         url = f"https://raw.githubusercontent.com/{lock['repository']}/{revision}/tool/run-odin-lint.py"
@@ -136,10 +147,37 @@ def web():
     return env
 
 
-def browser():
+def signed_chromium(shell):
+    if not shell.is_absolute():
+        return None
+    receipt = shell.parent / 'receipt.json'
+    try:
+        for path in (receipt, shell):
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_size:
+                return None
+        if shell.resolve(strict=True) != shell or not os.access(shell, os.X_OK):
+            return None
+        record = json.loads(receipt.read_text(encoding='utf-8'))
+        if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){3}', record['version']):
+            return None
+        for key in ('archiveSha256', 'sourceSha256', 'signedSha256'):
+            if not re.fullmatch('[0-9a-f]{64}', record[key]):
+                return None
+        with shell.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() == record['signedSha256']:
+                return shell
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return None
+
+
+def playwright(work, env):
     lock = TOOL / 'package-lock.json'
-    folder = LOCAL / 'browser' / hashlib.sha256(lock.read_bytes()).hexdigest()
+    folder = CACHE / 'browser' / hashlib.sha256(lock.read_bytes()).hexdigest()
     module = folder / 'node_modules/playwright'
+    if module.resolve() != module:
+        raise RuntimeError('Playwright must be installed in the unredirected tool cache')
     if not (module / 'index.mjs').is_file():
         folder.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
@@ -147,16 +185,78 @@ def browser():
             stage.mkdir()
             for name in ('package.json', 'package-lock.json'):
                 shutil.copyfile(TOOL / name, stage / name)
-            subprocess.run(['npm', 'ci', '--include=dev', '--ignore-scripts', '--no-audit', '--no-fund'],
-                           cwd=stage, check=True)
+            subprocess.run(['npm', 'ci', '--prefer-offline', '--include=dev', '--ignore-scripts', '--no-audit', '--no-fund'],
+                           cwd=stage, env=env, check=True)
             try:
                 stage.rename(folder)
             except OSError:
                 if not (module / 'index.mjs').is_file():
                     raise
-    # Playwright owns its shared OS cache. Never install a browser in a test fixture.
-    os.environ.pop('PLAYWRIGHT_BROWSERS_PATH', None)
-    os.environ['PLAYWRIGHT_SKIP_BROWSER_GC'] = '1'
-    subprocess.run([os.environ['NODE'], module / 'cli.js', 'install', '--only-shell', 'chromium', 'webkit'],
-                   check=True)
-    return {'PLAYWRIGHT_MODULE': str(module / 'index.mjs')}
+    engines = ['webkit'] if 'SIGNED_CHROMIUM' in env else ['--only-shell', 'chromium', 'webkit']
+    subprocess.run([env['NODE'], module / 'cli.js', 'install', *engines],
+                   cwd=work, env=env, check=True)
+    return str(module / 'index.mjs')
+
+
+def browser(args, sources=None):
+    # The browser, its driver and the watched project must not inherit a protected
+    # checkout or task TMPDIR. Only the parent copies inputs and returns screenshots.
+    if not args:
+        raise RuntimeError('Expected a browser command; see script/browser.sh')
+    engines = CACHE.parent / 'ms-playwright'
+    shell = None
+    if sys.platform == 'darwin':
+        import pwd
+        account = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        if Path.home() != account:
+            raise RuntimeError('Browser setup requires the standard macOS user cache')
+    override = os.environ.get('PROJECT_CHROME_HEADLESS_SHELL')
+    if override is not None:
+        if SYSTEM != 'darwin-arm64':
+            raise RuntimeError('PROJECT_CHROME_HEADLESS_SHELL requires Apple Silicon macOS')
+        shell = signed_chromium(Path(override))
+        if shell is None:
+            raise RuntimeError('Check the absolute PROJECT_CHROME_HEADLESS_SHELL path and adjacent receipt.json')
+        subprocess.run(['/usr/bin/codesign', '--verify', '--strict', shell], check=True)
+    if CACHE.resolve() != CACHE or engines.resolve() != engines:
+        raise RuntimeError('Browser caches must not be redirected through symlinks')
+    with tempfile.TemporaryDirectory(prefix='devils-arena-', dir='/tmp') as directory:
+        work = Path(directory).resolve()
+        for name in ('src', 'app', 'tool', 'script', 'web', 'asset'):
+            shutil.copytree(ROOT / name, work / name,
+                            ignore=shutil.ignore_patterns('.*', '__pycache__', 'node_modules'))
+        (work / 'test').mkdir()
+        for name in ('LICENSE', 'AGENTS.md', 'VERSION', 'odin-lint.lock.json', 'test/browser.mjs'):
+            shutil.copyfile(ROOT / name, work / name)
+        release = Path('.work/build/release-check')
+        (work / release).mkdir(parents=True)
+        for name in ('index.html', 'game.js', 'game.wasm', 'odin.js', 'recording.js'):
+            shutil.copyfile(ROOT / release / name, work / release / name)
+
+        # No PWDEBUG, Inspector, user profile, shell startup or display overrides.
+        env = {key: os.environ[key] for key in ('LANG', 'ODIN_THREAD_COUNT', 'EMCC_CORES', 'MAKEFLAGS')
+               if key in os.environ}
+        env.update(PATH=os.pathsep.join([str(Path(sys.executable).parent), '/opt/homebrew/bin',
+                                         '/usr/local/bin', os.defpath]),
+                   HOME=str(Path.home()), TMPDIR=str(work), TMP=str(work), TEMP=str(work),
+                   PLAYWRIGHT_BROWSERS_PATH=str(engines), PLAYWRIGHT_SKIP_BROWSER_GC='1')
+        runtime = node(cwd=work, env=env)
+        env.update(NODE=str(runtime), PATH=str(runtime.parent) + os.pathsep + env['PATH'])
+        # Forward only the selected public UI payload, never checkout or config paths.
+        if sources and 'odin-ui' in sources:
+            ui = sources['odin-ui']
+            shutil.copytree(ui, work / '.local/vendor/odin-ui' / ui.name)
+            env['DEVILS_ARENA_LOCAL'] = json.dumps({'odin-ui': ui.name})
+        if shell:
+            env['SIGNED_CHROMIUM'] = str(shell)
+        env['PLAYWRIGHT_MODULE'] = playwright(work, env)
+        try:
+            subprocess.run(['./tool/dev', '--web', *args], cwd=work, env=env, check=True)
+        finally:
+            images = [p for p in work.glob('*.png') if p.is_file(follow_symlinks=False)]
+            if images:
+                destination = ROOT / '.work' / work.name
+                destination.mkdir(parents=True)
+                for image in images:
+                    shutil.copyfile(image, destination / image.name)
+                print(f'Browser screenshots: {destination}')

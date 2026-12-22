@@ -181,8 +181,10 @@ transient application-boundary resources. Their open/closed state is reconstruct
 from recorded pointer input during replay and resets on application startup/reload;
 it does not alter player-save or development-snapshot schemas. Existing selected
 combatant and scroll fields remain validated store data. Normal combat fills the
-remaining viewport without scrolling; spell selection and open utility panels have
-bounded scrolling. Closing a panel does not reset progress or overwrite storage.
+remaining viewport without scrolling. Wheel input scrolls the region under the
+pointer. When a utility panel and spell cards are both visible, the picker keeps
+the stored scroll offset and the panel uses its own transient offset. Closing a
+panel does not reset progress or overwrite storage.
 
 ## Application recordings
 
@@ -301,11 +303,11 @@ Release output excludes the client and development exports.
 
 ## Tooling and verification
 
-Browser control checks hold the press until the recorder confirms the game sampled
-it, then wait for the expected application result. A fixture suspends game updates
-while browser animation frames continue, demonstrating why animation frames alone
-cannot acknowledge input. The historical failed WebKit log does not establish its
-exact low-level scheduling path; the new checks directly observe sampling and results.
+Node tests exercise the page's inline startup and frame callbacks with simulated
+DOM events. They never open a browser, touch system input or read a user profile.
+They cannot verify real rendering, pointer delivery, or cross-engine behavior.
+Browser control checks wait for the game to sample a press and acknowledge its
+effect: animation frames alone can continue while game updates are suspended.
 
 Public scripts use `tool/dev` to select verified upstream releases from the
 [dependency locks](doc/dependencies.md). Native builds use the compiler's matching
@@ -313,8 +315,9 @@ Raylib bindings and library. Web builds use the official SDK and compile Raylib
 as PLATFORM_WEB/STATIC/OPENGL_ES2. Writable SDK data and the static archive
 are isolated by input identity under `.local/web/`. Fixtures stay in `.work/`.
 
-Odin UI is an unmodified locked source package, copied atomically to the ignored
-ordinary-file view `.local/vendor/odin_ui/`. Application imports retain collection
+The pinned Odin UI package is copied atomically to the ignored ordinary-file
+view `.local/vendor/odin_ui/`. Explicit [development inputs](doc/dependencies.md#local-inputs)
+use separate content snapshots. Application imports retain collection
 `odin_ui`. Native and browser libraries remain distinct, with matching Odin
 bindings; licenses remain in web output.
 
@@ -332,23 +335,19 @@ headless and schema compiler checks and Odin tests before invoking the
 pinned Odin analyzer. All shared rules run on `src/`,
 `app/headless/`, `tool/schema/` and `test/`; the upstream runner builds the CLI on first use.
 Setup/analysis errors and lint findings fail verification.
-Shared linter v0.9.0 supports the direct data, pure validation and migration
+The pinned linter supports the direct data, pure validation and migration
 dependencies in the package map above. Retain that map and report any policy
 conflicts without suppressing shared rules.
 See [the linter workflow](README.md#shared-odin-linter) for the exact pin,
 authentication and upgrade commands. Python uses standard-library tests, shell
 uses `bash -n`, and JavaScript uses the SDK's Node syntax checker and tests.
-The optional
-`browser` argument adds Chromium and WebKit checks with an isolated copied
-fixture and an ephemeral local origin. Those checks exercise real Wasm input,
-HiDPI, narrow-screen scrolling, saves, rollback, source reload, and incompatible
-snapshot recovery. They neither inspect nor disturb other project processes.
-Test web builds stay in `.work/` and do not replace `.work/build/web/`. Engine test
-declarations use Odin's test-only file directive and are excluded from application
-builds.
-`script/browser.sh` installs the locked Playwright module with npm and uses its
-shared headless Chromium and WebKit installations. Browser test sessions run
-in isolated fixtures without per-fixture executable installations.
+The `browser` check adds headless Chromium and WebKit. The launcher stages
+only the public source inputs and release assets in a private temporary directory
+outside the checkout. The development server, Playwright and browser profiles
+use that copy. Browser input and focus stay in the test pages. Only screenshots
+are copied back to `.work/` before cleanup, including on test failure.
+Test web builds never replace `.work/build/web/`.
+Engine tests use Odin's test-only file directive and are excluded from application builds.
 
 `tool/headless.sh` builds the `app/headless/` windowless replay application
 in `.work/build/headless`. `tool/fuzz.sh` uses the same application with ASan and
@@ -359,10 +358,10 @@ simulation/commit path. This avoids serializing growing persistence arrays into
 4 KiB fuzz inputs; ordinary full-state replay and persistence decoding remain
 unchanged. Initial saved-state mutation is not covered by this compact campaign.
 Private source copies and build-specific corpora keep fuzzing separate
-from active development sessions. `tool/commit-check.sh` adds this fuzz gate
-after dependency-update checks and the existing local gates. Its stage-one adapter
-reads only `summary.json`. Retained
-unresolved runs retain setup identity and opaque evidence under
+from active development sessions. Run the final-tree campaign for changes
+affecting this path and for releases, following the
+[verification guide](README.md#verification). The adapter reads only
+`summary.json`. Unresolved runs retain setup identity and evidence under
 `.local/fuzz/triage/`; clean runs retain corpus and the latest safe summary/setup
 only. Temporary campaigns and source captures stay in `.work/fuzz/` until checked,
 then are removed. Persistent corpus lives in `.local/fuzz/corpus/`. GUI, browser

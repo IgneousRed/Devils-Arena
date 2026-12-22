@@ -1,33 +1,47 @@
 #!/usr/bin/env python3
-"""Run a command with this checkout's pinned dependencies."""
+"""Run a command with published pins or explicitly selected local inputs."""
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-from dependencies import ROOT, TOOL, browser, compiler, node, web
-
 
 def main(args):
     if sys.version_info < (3, 13):
         sys.exit('Python 3.13 or later is required; see README.md.')
+    # Audits must not load the working lock, change cwd or activate inputs.
+    index = 0
+    while args[index:index + 1] == ['--local']:
+        index += 2
+    if index < len(args):
+        tool = Path(__file__).resolve().parent
+        command = args[index]
+        if command in ('check-deps', 'tool/check-deps', './tool/check-deps', str(tool / 'check-deps')):
+            os.execv(tool / 'check-deps', ['check-deps', *args[:index], *args[index + 1:]])
+        if not index and command == 'check-publication':
+            os.chdir(tool.parent)
+            os.execv(tool / command, args)
+
+    from dependencies import ROOT, TOOL, browser, compiler, node, web
+    from local_deps import select
+
+    sources = select(args)
+    if args[:1] == ['--browser']:
+        browser(args[1:], sources)
+        return
     os.chdir(ROOT)
     os.environ['PATH'] = str(TOOL) + os.pathsep + os.environ['PATH']
-    if args and args[0] in ('check-deps', 'check-publication'):
-        os.execv(TOOL / args[0], args)
     inherited = {'ODIN', 'ODIN_ROOT', 'ODIN_UI_SOURCE', 'EMCC', 'NODE',
-                 'RAYLIB_WEB_LIB', 'RAYLIB_WEB_LICENSE', 'PLAYWRIGHT_MODULE'}
+                 'RAYLIB_WEB_LIB', 'RAYLIB_WEB_LICENSE'}
     for name in list(os.environ):
         if name in inherited or name.startswith(('EM_', 'EMSDK', 'ODIN_FUZZ')):
             del os.environ[name]
-    os.environ.update(compiler())
+    os.environ.update(compiler(sources.get('odin-ui')))
     os.environ['PATH'] = str(Path(os.environ['ODIN']).parent) + os.pathsep + os.environ['PATH']
     os.environ['ODIN_LINT_CACHE'] = str(Path.home() / '.local/share/dev-pool/odin-lint/bin')
-    if args and args[0] in ('--web', '--browser'):
-        mode = args.pop(0)
+    if args and args[0] == '--web':
+        args.pop(0)
         os.environ.update(web())
-        if mode == '--browser':
-            os.environ.update(browser())
     elif args and args[0] == 'node':
         args[0] = str(node())
     if not args:
@@ -38,5 +52,5 @@ def main(args):
 if __name__ == '__main__':
     try:
         main(sys.argv[1:])
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         sys.exit(f'Dependency setup failed: {error}. See README.md for prerequisites.')
